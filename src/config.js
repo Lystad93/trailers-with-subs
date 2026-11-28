@@ -12,7 +12,7 @@ export const DEFAULTS = Object.freeze({
   auto: true, // allow YouTube's auto-translated / auto-generated Norwegian subtitles
   search: 'family', // off | family | all: search YouTube for Norwegian dubs TMDB does not know
   q: 1080, // max height: 720 | 1080 | 1440 | 2160
-  codec: 'h264', // h264 (plays everywhere, max 1080p on YouTube) | any (best VP9/AV1, up to 4K)
+  codec: 'h264', // h264 (plays everywhere, max 1080p on YouTube) | vp9 (VP9 up to 4K, never AV1) | any (best VP9/AV1, up to 4K)
   first: 'no', // which group comes first: no | sub
   ytno: true, // Norwegian trailers as plain YouTube ids: the app plays them straight from YouTube, nothing is downloaded
   yt: false, // also list plain YouTube entries (Stremio's YouTube player, no added subtitles)
@@ -21,7 +21,7 @@ export const DEFAULTS = Object.freeze({
 const ENUMS = {
   subs: ['burn', 'soft'],
   search: ['off', 'family', 'all'],
-  codec: ['h264', 'any'],
+  codec: ['h264', 'vp9', 'any'],
   first: ['no', 'sub'],
 };
 const QUALITIES = [480, 720, 1080, 1440, 2160];
@@ -96,7 +96,7 @@ export function makeProfile(mode, config) {
   return `sub.${c.q}.${c.codec}.${c.subs}.${c.auto ? 'a' : 'm'}`;
 }
 
-const PROFILE_RE = /^(?:no\.(\d{3,4})\.(h264|any)|sub\.(\d{3,4})\.(h264|any)\.(burn|soft)\.([am]))$/;
+const PROFILE_RE = /^(?:no\.(\d{3,4})\.(h264|vp9|any)|sub\.(\d{3,4})\.(h264|vp9|any)\.(burn|soft)\.([am]))$/;
 
 export function parseProfile(profile) {
   const m = PROFILE_RE.exec(String(profile || ''));

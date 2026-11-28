@@ -57,6 +57,14 @@ test('Norwegian audio track is chosen for dubbed mode when present', () => {
   assert.equal(p.audio.format_id, '140-1');
 });
 
+test('vp9 never picks AV1, even when AV1 has a higher frame rate', () => {
+  const av1First = { formats: [v('401', 2160, 'av01.0.12M.08', { fps: 60 }), v('313', 2160, 'vp9', { fps: 30 }), v('137', 1080, 'avc1.640028'), a('140', 'mp4a.40.2', 128)] };
+  assert.equal(pickFormats(av1First, { maxHeight: 2160, codec: 'any' }).video.format_id, '401');
+  assert.equal(pickFormats(av1First, { maxHeight: 2160, codec: 'vp9' }).video.format_id, '313');
+  const av1Only = { formats: [v('401', 2160, 'av01.0.12M.08'), v('137', 1080, 'avc1.640028'), a('140', 'mp4a.40.2', 128)] };
+  assert.equal(pickFormats(av1Only, { maxHeight: 2160, codec: 'vp9' }).video.format_id, '137');
+});
+
 test('falls back to combined formats', () => {
   const p = pickFormats({ formats: [info.formats[1]] }, { maxHeight: 1080 });
   assert.equal(p.muxed.format_id, '18');

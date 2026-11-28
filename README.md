@@ -140,7 +140,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | How subtitles are shown | subtitle track | `soft` (a subtitle track, no re-encoding) or `burn` (burned into the picture, slow) |
 | Allow YouTube's translated / auto subtitles | on | Off = only Norwegian subtitles made by a person |
 | Max resolution | 1080 | 480 to 2160 |
-| Video codec | H.264 | `h264` plays everywhere (YouTube has it up to 1080p); `any` = best VP9/AV1 up to 4K |
+| Video codec | H.264 | `h264` plays everywhere (YouTube has it up to 1080p); `vp9` = VP9 up to 4K and never AV1, for players without an AV1 decoder such as the NVIDIA Shield; `any` = best VP9/AV1 up to 4K |
 | Also list the plain YouTube video | off | Plays in Stremio's YouTube player, without the added subtitles |
 
 ## Server environment

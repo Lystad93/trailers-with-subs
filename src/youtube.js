@@ -140,7 +140,12 @@ export function pickFormats(info, { maxHeight = 1080, codec = 'h264', burn = fal
     const h264 = videos.filter((f) => codecFamily(f.vcodec) === 'h264');
     if (h264.length) videos = h264;
   }
-  const codecRank = burn ? { h264: 3, vp9: 2, av1: 1 } : codec === 'any' ? { vp9: 3, av1: 2, h264: 1 } : { h264: 3, vp9: 2, av1: 1 };
+  if (codec === 'vp9') {
+    // For players without an AV1 decoder (NVIDIA Shield, older TVs): VP9 up to 4K, else H.264.
+    const noAv1 = videos.filter((f) => codecFamily(f.vcodec) !== 'av1');
+    if (noAv1.length) videos = noAv1;
+  }
+  const codecRank = burn ? { h264: 3, vp9: 2, av1: 1 } : codec === 'any' || codec === 'vp9' ? { vp9: 3, av1: 2, h264: 1 } : { h264: 3, vp9: 2, av1: 1 };
   const sdr = (f) => (!f.dynamic_range || f.dynamic_range === 'SDR' ? 1 : 0);
   videos.sort(
     (a, b) =>
