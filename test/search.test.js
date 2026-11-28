@@ -26,9 +26,11 @@ fs.writeFileSync(mode, 'ok');
 process.env.YTDLP_PATH = fake;
 process.env.YTDLP_JS_RUNTIME = '';
 process.env.SEARCH_QUEUE_MAX = '2';
+process.env.CACHE_DIR = tmp;
+process.env.YTDLP_ARGS = '--proxy http://warp:1080 --extractor-args youtube:player_client=web;lang=en';
 process.env.LOG_LEVEL = 'error';
 
-const { searchYoutube, SearchSkipped } = await import('../src/youtube.js');
+const { searchYoutube, SearchSkipped, searchLocaleArgs } = await import('../src/youtube.js');
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -47,4 +49,11 @@ test('a bot check pauses all searches', async () => {
   await assert.rejects(searchYoutube('e', 1), SearchSkipped);
   fs.writeFileSync(mode, 'ok');
   await assert.rejects(searchYoutube('f', 1), /paused after a bot check/);
+});
+
+test('searches go out as from Norway, in Norwegian, keeping the other youtube settings', async () => {
+  const args = await searchLocaleArgs();
+  assert.deepEqual(args, ['--cookies', path.join(tmp, 'search-cookies.txt'), '--extractor-args', 'youtube:player_client=web;lang=no']);
+  const cookie = fs.readFileSync(args[1], 'utf8').trim().split('\n').pop().split('\t');
+  assert.deepEqual(cookie.slice(5), ['PREF', 'gl=NO&hl=no']);
 });

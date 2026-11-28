@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { env, log, logThrottled } from './env.js';
 import { Memo } from './memo.js';
 
@@ -74,6 +76,41 @@ const SEARCH_GAP_MS = 1500;
 const BOT_PAUSE_MS = 30 * 60 * 1000;
 const searchMemo = new Memo({ max: 5000 });
 
+// yt-dlp's search has no country setting and ignores gl/hl in a search URL. YouTube takes the
+// country from its PREF cookie, so searches get a cookie file of their own with gl set (copied
+// from YTDLP_COOKIES when there is one; yt-dlp rewrites the file it is given). The language is
+// yt-dlp's own "lang" setting, which also overrides hl in that cookie.
+export async function searchLocaleArgs() {
+  const args = [];
+  if (env.searchRegion) {
+    let lines = ['# Netscape HTTP Cookie File'];
+    if (env.cookies) {
+      try {
+        lines = (await fs.readFile(env.cookies, 'utf8')).split('\n').filter((l) => l && !/\tPREF\t/.test(l));
+      } catch {
+        /* unreadable: the search goes without the account cookies */
+      }
+    }
+    const pref = new URLSearchParams({ gl: env.searchRegion, ...(env.searchLang ? { hl: env.searchLang } : {}) }).toString();
+    lines.push(['.youtube.com', 'TRUE', '/', 'TRUE', '2147483647', 'PREF', pref].join('\t'));
+    const file = path.join(env.cacheDir, 'search-cookies.txt');
+    await fs.mkdir(env.cacheDir, { recursive: true });
+    await fs.writeFile(file, lines.join('\n') + '\n', { mode: 0o600 });
+    args.push('--cookies', file); // the last --cookies wins over YTDLP_COOKIES
+  }
+  if (env.searchLang) {
+    // yt-dlp keeps only the last "youtube:" extractor-args, so add to the ones in YTDLP_ARGS.
+    let own = '';
+    env.ytdlpArgs.forEach((a, i) => {
+      const value = a === '--extractor-args' ? env.ytdlpArgs[i + 1] : a.startsWith('--extractor-args=') ? a.slice(17) : null;
+      if (value && /^youtube:/i.test(value)) own = value.slice(8);
+    });
+    const kept = own.split(';').filter((part) => part && !/^lang=/i.test(part));
+    args.push('--extractor-args', `youtube:${[...kept, `lang=${env.searchLang}`].join(';')}`);
+  }
+  return args;
+}
+
 export function searchYoutube(query, count = 8) {
   return searchMemo.wrap(`${count}:${query}`, (v) => (v.length ? 7 : 2) * 24 * 60 * 60 * 1000, () => {
     if (Date.now() < searchPausedUntil) return Promise.reject(new SearchSkipped('YouTube searches are paused after a bot check'));
@@ -82,7 +119,7 @@ export function searchYoutube(query, count = 8) {
     const run = searchChain.then(async () => {
       try {
         if (Date.now() < searchPausedUntil) throw new SearchSkipped('YouTube searches are paused after a bot check');
-        const { stdout } = await runYtdlp(['--flat-playlist', '-J', '--', `ytsearch${count}:${query}`], { timeoutMs: 30000 });
+        const { stdout } = await runYtdlp([...(await searchLocaleArgs()), '--flat-playlist', '-J', '--', `ytsearch${count}:${query}`], { timeoutMs: 30000 });
         const data = JSON.parse(stdout);
         return (data.entries || [])
           .filter((e) => e && YT_ID.test(e.id || ''))

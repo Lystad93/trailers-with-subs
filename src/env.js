@@ -57,6 +57,9 @@ export const env = {
   searchBudgetMs: num(process.env.SEARCH_BUDGET_MS, 3500),
   // YouTube searches allowed to wait in line; more are skipped (catalog warm-ups ask about hundreds of titles).
   searchQueueMax: num(process.env.SEARCH_QUEUE_MAX, 5),
+  // YouTube searches as from Norway in Norwegian, so Norwegian uploads rank higher. Empty = YouTube's default.
+  searchRegion: (process.env.SEARCH_REGION ?? 'NO').trim().toUpperCase(),
+  searchLang: (process.env.SEARCH_LANG ?? 'no').trim(),
   // TMDB is shared with AIOMetadata on the same IP, so stay well under its ~50 requests/second.
   tmdbRps: Math.max(1, num(process.env.TMDB_RPS, 20)),
   tmdbConcurrency: Math.max(1, num(process.env.TMDB_CONCURRENCY, 6)),
