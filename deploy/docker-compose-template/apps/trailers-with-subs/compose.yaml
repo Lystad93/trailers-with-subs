@@ -1,8 +1,7 @@
 services:
   trailers-with-subs:
-    build:
-      context: https://github.com/Lystad93/trailers-with-subs.git
-      dockerfile: Dockerfile
+    image: ghcr.io/lystad93/trailers-with-subs:latest
+    # image: ghcr.io/lystad93/trailers-with-subs:beta
     container_name: trailers-with-subs
     restart: unless-stopped
     expose:

@@ -21,7 +21,7 @@ For stacks based on [Viren070/docker-compose-template](https://github.com/Viren0
 5. Put your TMDB key in `apps/trailers-with-subs/.env` (or enter it on the settings page).
 6. Start it, and restart Authelia so it picks up the new hostname:
    ```bash
-   docker compose --profile trailers-with-subs up -d --build
+   docker compose --profile trailers-with-subs up -d
    ```
    ```bash
    docker compose --profile authelia up -d --force-recreate authelia
@@ -32,8 +32,13 @@ For stacks based on [Viren070/docker-compose-template](https://github.com/Viren0
 To update to a newer version of the addon later:
 
 ```bash
-docker compose --profile trailers-with-subs build --pull --no-cache && docker compose --profile trailers-with-subs up -d
+docker compose --profile trailers-with-subs pull && docker compose --profile trailers-with-subs up -d
 ```
+
+The image is built by GitHub Actions for both amd64 and arm64 (Oracle Ampere), so the server
+only downloads it. `:latest` follows the default branch; to try a change from the `beta` branch
+first, swap the `image:` line in `compose.yaml` for the commented `:beta` one. Each build is also
+tagged with its commit sha, so you can pin `ghcr.io/lystad93/trailers-with-subs:<sha>` to roll back.
 
 ## Checking that it works
 

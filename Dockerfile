@@ -1,7 +1,12 @@
 FROM node:22-bookworm-slim
 
 # ffmpeg (with libass for burned-in subtitles), fonts with æøå, and Python for yt-dlp.
-RUN apt-get update \
+# CI passes the ISO week (e.g. 2026-W50) as APT_REFRESH, so the first build of each
+# week reinstalls these (and yt-dlp below) with that week's fixes; later builds reuse
+# the cached layers.
+ARG APT_REFRESH=unset
+RUN echo "Packages as of ${APT_REFRESH}" \
+ && apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core python3 python3-venv ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 

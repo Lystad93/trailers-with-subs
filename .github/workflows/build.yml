@@ -1,0 +1,104 @@
+# Test on every push and pull request; build and publish the image from the
+# default branch and from beta.
+#
+# The default branch publishes `:latest`, which is what the VPS runs. `beta`
+# publishes `:beta` and nothing else, so a compose file can point at it to try
+# a change before it lands. The tag is chosen from the ref, so a beta build can
+# never become `:latest`.
+#
+# The tests need no network, ffmpeg or API key, so this job has nothing to
+# configure.
+name: Build and Push Docker Image
+
+on:
+  push:
+    # Branch filters cannot use expressions, so the default branch is named
+    # here. `main` is listed too, so a rename to main keeps working.
+    branches: [claude/peaceful-bohr-pybkkg, main, beta]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm test
+
+  publish:
+    # A broken build must not become :latest, because the VPS pulls that tag.
+    needs: test
+    # A dispatch publishes too (that is how the weekly rebuild in refresh.yml
+    # works). The tag step below still decides from the ref, so a dispatch of
+    # any other branch publishes nothing.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # :latest from the default branch, :beta from beta, nothing otherwise.
+      - id: tag
+        run: |
+          if [ "${{ github.ref_name }}" = "${{ github.event.repository.default_branch }}" ]; then
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.ref_name }}" = "beta" ]; then
+            echo "tag=beta" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::${{ github.ref_name }} is neither the default branch nor beta, so nothing is published"
+          fi
+
+      - if: steps.tag.outputs.tag != ''
+        uses: actions/checkout@v7
+
+      # amd64 builds natively; arm64 (the Oracle VPS) is emulated with QEMU.
+      # Without it the pull fails with "no matching manifest for linux/arm64/v8".
+      - if: steps.tag.outputs.tag != ''
+        uses: docker/setup-qemu-action@v4
+
+      - if: steps.tag.outputs.tag != ''
+        uses: docker/setup-buildx-action@v4
+
+      - if: steps.tag.outputs.tag != ''
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Lower-cased, because a Docker reference may not contain capitals and
+      # the owner is `Lystad93`.
+      - if: steps.tag.outputs.tag != ''
+        id: name
+        run: echo "image=$(echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      # The ISO week, so the apt and yt-dlp layers are rebuilt with that week's
+      # fixes by the first build of each week, and cached after that.
+      - if: steps.tag.outputs.tag != ''
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - if: steps.tag.outputs.tag != ''
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          # One moving tag per branch, plus the commit sha so any build stays
+          # addressable (and can be pinned to roll back).
+          tags: |
+            ${{ steps.name.outputs.image }}:${{ steps.tag.outputs.tag }}
+            ${{ steps.name.outputs.image }}:${{ github.sha }}
+          build-args: |
+            APT_REFRESH=${{ steps.week.outputs.week }}
+          # The ffmpeg apt layer under arm64 emulation is the slow part, so
+          # caching it is most of the build time.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
