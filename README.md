@@ -170,7 +170,8 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `YTDLP_ARGS` | – | Extra yt-dlp arguments, e.g. `--extractor-args youtube:player_client=…` |
 | `YTDLP_AUTO_UPDATE` | `1` | Update yt-dlp each time the container starts |
 | `MAX_DURATION` | `600` | Refuse videos longer than this many seconds |
-| `SEARCH_BUDGET_MS` | `3500` | How long a trailer lookup waits for the YouTube search (AIOMetadata waits 6 s) |
+| `STREAM_BUDGET_MS` | `3000` | The longest a trailer lookup takes (AIOMetadata waits 5 s). The YouTube search and the Shorts check stop waiting just before it; a title TMDB has not answered for by then gets "try again shortly" (HTTP 503). Either way the lookup finishes in the background and the next request is answered from the cache |
+| `SEARCH_BUDGET_MS` | `2500` | How long a trailer lookup waits for the YouTube search, within `STREAM_BUDGET_MS` |
 | `SEARCH_QUEUE_MAX` | `5` | YouTube searches allowed to wait in line; more are skipped and retried later |
 | `SEARCH_REGION` / `SEARCH_LANG` | `NO` / `no` | The dub search asks YouTube as from Norway, in Norwegian, so Norwegian uploads rank higher. Empty = YouTube's default (the server's country, English) |
 | `TMDB_RPS` / `TMDB_CONCURRENCY` | `20` / `6` | TMDB request rate and parallelism. TMDB allows ~50/s per IP, shared with AIOMetadata |

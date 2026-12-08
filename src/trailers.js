@@ -82,7 +82,10 @@ const NORDIC = {
 };
 const SHORT_HINT = /\b(vertical|shorts?)\b|#shorts/i;
 
-export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, search = searchDubs, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts } = {}) {
+export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, shortsBudgetMs = 2000, deadline = Infinity, search = searchDubs, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts } = {}) {
+  // Time left before the answer must go out. The YouTube search and the Shorts check wait at
+  // most this long; whatever they have not answered by then finishes in the background.
+  const left = (ms) => Math.max(0, Math.min(ms, deadline - Date.now()));
   const key = config.tmdb || tmdbKey;
   const target = await resolveTmdb(type, id, key, fetchImpl);
   if (!target) return [];
@@ -116,6 +119,22 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     if (!no.some((n) => n.videoId === v.key)) no.push({ videoId: v.key, mode: 'no', lang: 'no', label: noLabel(v.name, data), name: v.name || 'Trailer' });
   }
 
+  let pool = [];
+  if (config.sub && !norwegianFilm) {
+    const langs = ['en', data.originalLanguage].filter((l, i, a) => l && !NO_LANGS.has(l) && a.indexOf(l) === i);
+    pool = ranked.filter((v) => langs.includes(v.iso_639_1));
+    if (!pool.length) pool = ranked.filter((v) => !v.iso_639_1);
+    // English trailers first, then the ones in the film's own language; best ranked first within each.
+    pool.sort((a, b) => langs.indexOf(a.iso_639_1) - langs.indexOf(b.iso_639_1) || ranked.indexOf(a) - ranked.indexOf(b));
+    pool = pool
+      .filter((v) => !no.some((n) => n.videoId === v.key))
+      .map((v) => ({ videoId: v.key, mode: 'sub', label: subLabel(v.iso_639_1 ?? 'null'), name: v.name || 'Trailer' }));
+  }
+
+  // Start the Shorts check for what is already known while the YouTube search runs.
+  const early = [...new Set([...no.slice(0, config.maxNo + 2), ...pool.slice(0, config.maxSub + 3)].map((c) => c.videoId))];
+  const earlyAnswers = early.length ? shorts(early, { budgetMs: left(shortsBudgetMs) }) : Promise.resolve(new Map());
+
   // Look for Norwegian dubs on YouTube when neither the channels nor TMDB have a Norwegian trailer.
   const searchWanted =
     config.no &&
@@ -132,7 +151,9 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
       if (r === SKIPPED) partial = true;
       return r === SKIPPED ? [] : r;
     });
-    const results = await Promise.race([job2, new Promise((r) => setTimeout(() => r(null), searchBudgetMs))]);
+    let timer;
+    const results = await Promise.race([job2, new Promise((r) => (timer = setTimeout(() => r(null), left(searchBudgetMs))))]);
+    clearTimeout(timer);
     if (results === null) partial = true;
     if (results === null) log.debug(`YouTube search for ${id} is still running; it will be cached for next time`);
     for (const r of results || []) {
@@ -140,22 +161,13 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     }
   }
 
-  let pool = [];
-  if (config.sub && !norwegianFilm) {
-    const langs = ['en', data.originalLanguage].filter((l, i, a) => l && !NO_LANGS.has(l) && a.indexOf(l) === i);
-    pool = ranked.filter((v) => langs.includes(v.iso_639_1));
-    if (!pool.length) pool = ranked.filter((v) => !v.iso_639_1);
-    // English trailers first, then the ones in the film's own language; best ranked first within each.
-    pool.sort((a, b) => langs.indexOf(a.iso_639_1) - langs.indexOf(b.iso_639_1) || ranked.indexOf(a) - ranked.indexOf(b));
-    pool = pool
-      .filter((v) => !no.some((n) => n.videoId === v.key))
-      .map((v) => ({ videoId: v.key, mode: 'sub', label: subLabel(v.iso_639_1 ?? 'null'), name: v.name || 'Trailer' }));
-  }
-
   // Shorts (upright phone videos) are a narrow strip on a TV. They are only used when a group
   // has nothing else, and then they go last. Only the videos that could be listed are checked.
+  pool = pool.filter((v) => !no.some((n) => n.videoId === v.videoId)); // a search hit may also be a TMDB video
   const candidates = [...no.slice(0, config.maxNo + 2), ...pool.slice(0, config.maxSub + 3)];
-  const answers = candidates.length ? await shorts(candidates.map((c) => c.videoId)) : new Map();
+  const answers = new Map(await earlyAnswers);
+  const late = [...new Set(candidates.map((c) => c.videoId))].filter((v) => !answers.has(v));
+  if (late.length) for (const [v, a] of await shorts(late, { budgetMs: left(shortsBudgetMs) })) answers.set(v, a);
   const isShort = (t) => answers.get(t.videoId) === true || (answers.get(t.videoId) !== false && SHORT_HINT.test(t.name));
   if (candidates.some((c) => answers.get(c.videoId) === null)) partial = true; // asked, no answer yet
   const split = (list, max) => {

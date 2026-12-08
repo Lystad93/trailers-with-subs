@@ -53,8 +53,10 @@ export const env = {
   maxDuration: num(process.env.MAX_DURATION, 600),
   subFont: process.env.SUB_FONT || 'DejaVu Sans',
   subFontSize: num(process.env.SUB_FONT_SIZE, 18),
-  // How long a stream request may wait for the YouTube search fallback (AIOMetadata gives up after 6s).
-  searchBudgetMs: num(process.env.SEARCH_BUDGET_MS, 3500),
+  // The most a stream request takes; AIOMetadata gives up after 5 s. Slower lookups finish in the background.
+  streamBudgetMs: num(process.env.STREAM_BUDGET_MS, 3000),
+  // How long a stream request may wait for the YouTube search fallback (within STREAM_BUDGET_MS).
+  searchBudgetMs: num(process.env.SEARCH_BUDGET_MS, 2500),
   // YouTube searches allowed to wait in line; more are skipped (catalog warm-ups ask about hundreds of titles).
   searchQueueMax: num(process.env.SEARCH_QUEUE_MAX, 5),
   // YouTube searches as from Norway in Norwegian, so Norwegian uploads rank higher. Empty = YouTube's default.

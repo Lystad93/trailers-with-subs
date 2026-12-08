@@ -98,10 +98,15 @@ export async function findShorts(ids, { budgetMs = 2000, fetchImpl = fetch } = {
   if (process.env.SHORTS_CHECK === '0' && fetchImpl === fetch) return new Map(ids.map((id) => [id, known.get(id)]));
   const out = new Map(ids.map((id) => [id, known.has(id) ? known.get(id) : null]));
   const unknown = ids.filter((id) => !known.has(id));
+  // During a catalog warm-up hundreds of checks wait in line (8 a second). When these could not
+  // be answered in time anyway, do not wait: the title hints decide for now, and the answers
+  // arrive in the background for the next request.
+  if (unknown.length && ((limiter.queued + unknown.length) * 1000) / 8 > budgetMs) budgetMs = 0;
   if (unknown.length) {
     const all = Promise.all(unknown.map((id) => check(id, fetchImpl).then((short) => out.set(id, short))));
     let timer;
-    await Promise.race([all, new Promise((r) => (timer = setTimeout(r, budgetMs)))]);
+    if (budgetMs > 0) await Promise.race([all, new Promise((r) => (timer = setTimeout(r, budgetMs)))]);
+    else all.catch(() => {});
     clearTimeout(timer);
   }
   return out;

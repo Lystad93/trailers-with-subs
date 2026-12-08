@@ -11,6 +11,7 @@ process.env.CACHE_DIR = tmp;
 process.env.LOG_LEVEL = 'error';
 process.env.TMDB_API_KEY = 'server-key';
 process.env.SEARCH_BUDGET_MS = '50';
+process.env.STREAM_BUDGET_MS = '400';
 
 const { createServer } = await import('../src/server.js');
 const { initMedia } = await import('../src/media.js');
@@ -37,6 +38,10 @@ globalThis.fetch = async (url, opts) => {
       },
     },
   };
+  if (u.pathname === '/3/find/tt8888888') {
+    await new Promise((r) => setTimeout(r, 700)); // TMDB busy with a catalog warm-up
+    return { ok: true, status: 200, json: async () => ({ movie_results: [{ id: 438631 }] }) };
+  }
   if (u.pathname === '/3/find/tt9999999') {
     return { ok: false, status: 503, headers: { get: (k) => (k === 'retry-after' ? '0.01' : null) }, json: async () => ({}) };
   }
@@ -118,6 +123,20 @@ test('when TMDB keeps failing, answer with an error so AIOMetadata asks again la
   assert.equal(res.status, 503);
   assert.equal(res.headers.get('retry-after'), '60');
   assert.deepEqual((await res.json()).streams, []);
+});
+
+test('a lookup that takes too long is answered at once and finished in the background', async () => {
+  const t0 = Date.now();
+  const res = await fetch(`${base}/stream/movie/tt8888888.json`);
+  assert.ok(Date.now() - t0 < 650, 'answered within STREAM_BUDGET_MS');
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get('retry-after'), '30');
+  await new Promise((r) => setTimeout(r, 500));
+  const t1 = Date.now();
+  const again = await fetch(`${base}/stream/movie/tt8888888.json`);
+  assert.equal(again.status, 200);
+  assert.ok(Date.now() - t1 < 200, 'the finished lookup was cached');
+  assert.equal((await again.json()).streams.length, 2);
 });
 
 test('configure page renders with the settings filled in', async () => {
