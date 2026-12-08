@@ -240,3 +240,25 @@ test('YouTube search results are filtered to real Norwegian trailers of the titl
   assert.equal(isDubCandidate({ title: 'Frostbite trailer norsk', duration: 90 }, titles), false);
   assert.equal(isDubCandidate({ title: 'Frost 2 norsk tale', duration: 90 }, titles), false); // not a trailer
 });
+
+test('the search and the Shorts check share one deadline and run side by side', async () => {
+  const { fetchImpl } = fakeTmdb({
+    '/3/find/tt2096673': { movie_results: [{ id: 150540 }] },
+    '/3/movie/150540': { title: 'Inside Out', original_language: 'en', genres: [{ id: 16 }, { id: 10751 }], videos: { results: [vid('INSIDEOUTen', 'en', 'Trailer', 'Official Trailer')] } },
+  });
+  const slowSearch = () => new Promise((r) => setTimeout(() => r([]), 2000));
+  let shortsStarted = null;
+  const slowShorts = async (ids, { budgetMs = 2000 } = {}) => {
+    shortsStarted ??= Date.now();
+    await new Promise((r) => setTimeout(r, Math.min(budgetMs, 2000)));
+    return new Map(ids.map((i) => [i, null]));
+  };
+  const t0 = Date.now();
+  const out = await findTrailers('movie', 'tt2096673', normalizeConfig({ tmdb: 'kd', search: 'all' }), {
+    fetchImpl, search: slowSearch, shorts: slowShorts, channelTrailers: () => [], channelsReady: () => true, searchBudgetMs: 2000, deadline: Date.now() + 300,
+  });
+  assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`);
+  assert.ok(shortsStarted - t0 < 100, 'the Shorts check did not wait for the search');
+  assert.deepEqual(out.map((t) => t.videoId), ['INSIDEOUTen']);
+  assert.equal(out.partial, true);
+});
