@@ -88,19 +88,20 @@ also remembers any video that turned out upright when it was played. Turn the as
 
 ## Quick start (Docker)
 
+A ready-built image for amd64 and arm64 is published at `ghcr.io/lystad93/trailers-with-subs`
+(`:latest` for the stable version, `:beta` for changes being tried out).
+
+Download [`docker-compose.yml`](docker-compose.yml) into an empty folder and edit it. At minimum, set
+`BASE_URL` to the address AIOMetadata and your players use to reach this server. Then start it:
+
 ```bash
-git clone https://github.com/lystad93/trailers-with-subs.git
+docker compose up -d
 ```
 
-```bash
-cd trailers-with-subs
-```
-
-Edit `docker-compose.yml`. At minimum, set `BASE_URL` to the address AIOMetadata and your players
-use to reach this server. Then start it:
+To update later:
 
 ```bash
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
 
 Open `http://<server>:7000/configure`, choose your settings and copy the manifest URL.
@@ -114,7 +115,7 @@ the server, or in the settings page (it is then stored in the manifest URL).
 ### With Viren070's docker-compose-template
 
 Ready-made files are in [`deploy/docker-compose-template`](deploy/docker-compose-template). They use
-Traefik and Authelia, and build from this repository, which also works on ARM (Oracle Ampere).
+Traefik and Authelia, and use the published image, which also runs on ARM (Oracle Ampere).
 The steps are in that folder's README.
 
 ### Without Docker

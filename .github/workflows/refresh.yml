@@ -1,0 +1,29 @@
+# Rebuild both images once a week, so they pick up Node, Debian and yt-dlp
+# fixes even in a week with no commits.
+#
+# This builds nothing itself. It dispatches build.yml on each branch, so each
+# image is built and tested from its own ref and gets its tag from that ref.
+# GitHub runs scheduled workflows only from the default branch, so the schedule
+# starts once this file is merged there.
+name: Weekly rebuild
+
+on:
+  schedule:
+    # Mondays, early UTC: the first build of the ISO week (see APT_REFRESH).
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for ref in "${{ github.event.repository.default_branch }}" beta; do
+            gh workflow run build.yml --repo "${{ github.repository }}" --ref "$ref" \
+              || echo "::notice::could not dispatch build.yml on $ref (does the branch exist?)"
+          done

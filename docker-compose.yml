@@ -1,6 +1,8 @@
 services:
   trailers:
-    build: .
+    image: ghcr.io/lystad93/trailers-with-subs:latest
+    # Or build it yourself from this folder:
+    # build: .
     container_name: norske-trailere
     restart: unless-stopped
     ports:
