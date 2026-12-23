@@ -48,6 +48,11 @@ function json(res, status, body, maxAge = 0) {
 }
 
 const streamMemo = new Memo({ max: 20000 });
+// The last trailers given for each title. AIOMetadata asks often and a catalog page waits only
+// 1.5 s for all its titles, so when a new lookup is not instant the last answer is given meanwhile.
+const lastAnswers = new Memo({ max: 20000 });
+const LAST_ANSWER_MS = 48 * 60 * 60 * 1000;
+const LAST_ANSWER_AFTER_MS = 300;
 const LATE = Symbol('late');
 // AIOMetadata keeps an answer for a day, but drops it 5 minutes before the first `expire=` time
 // among its links. Every answer gets one: soon when something may change, so that new subtitles, a
@@ -187,18 +192,27 @@ async function route(req, res) {
     const started = Date.now();
     const deadline = started + Math.max(0, env.streamBudgetMs - 300);
     const kept = streamMemo.get(cacheKey);
+    const last = lastAnswers.get(cacheKey);
+    const fallback = last && last.state === stateOf(last.videos, config.auto) ? last : null;
+    const sendLast = () => json(res, 200, { streams: withExpiry(fallback) }, 60);
     if (kept && kept.state !== stateOf(kept.videos, config.auto)) streamMemo.store.delete(cacheKey);
-    const work = streamMemo.wrap(cacheKey, (v) => (v.partial ? Math.min(600, env.partialRecheckSeconds) * 1000 : 60 * 60 * 1000), () => buildStreams(type, id, config, origin, { deadline }));
+    const work = streamMemo.wrap(cacheKey, (v) => (v.partial ? Math.min(600, env.partialRecheckSeconds / 2) * 1000 : 60 * 60 * 1000), async () => {
+      const built = await buildStreams(type, id, config, origin, { deadline });
+      if (built.length && !built.partial) lastAnswers.set(cacheKey, built, LAST_ANSWER_MS);
+      return built;
+    });
     let timer;
-    const late = new Promise((r) => (timer = setTimeout(() => r(LATE), env.streamBudgetMs)));
+    const late = new Promise((r) => (timer = setTimeout(() => r(LATE), fallback ? Math.min(LAST_ANSWER_AFTER_MS, env.streamBudgetMs) : env.streamBudgetMs)));
     try {
       const streams = await Promise.race([work, late]);
       if (streams === LATE) {
         work.catch(() => {}); // still running; its result (or error) is cached or logged on its own
+        if (fallback) return sendLast();
         logThrottled('stream-busy', 60000, 'info', `Busy: ${type}/${id} was not looked up within ${env.streamBudgetMs} ms, so it was answered "try again shortly"; the lookup finishes in the background and is cached.`);
         res.setHeader('Retry-After', '30');
         return json(res, 503, { streams: [], error: 'Still looking, try again shortly' });
       }
+      if (streams.partial && fallback) return sendLast();
       if (streams.partial && !streams.length) {
         // Nothing found yet is not "no trailers", which AIOMetadata would keep for a day.
         res.setHeader('Retry-After', String(env.partialRecheckSeconds));
@@ -209,6 +223,7 @@ async function route(req, res) {
     } catch (err) {
       // An error status makes AIOMetadata try again later; an empty list would be kept for a day.
       logThrottled('stream-error', 60000, 'warn', `stream ${type}/${id}: ${err.message}`);
+      if (fallback) return sendLast();
       res.setHeader('Retry-After', '60');
       return json(res, 503, { streams: [], error: 'Temporarily unavailable, try again later' });
     } finally {

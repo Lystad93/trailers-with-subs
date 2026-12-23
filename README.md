@@ -175,8 +175,8 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `YTDLP_AUTO_UPDATE` | `1` | Update yt-dlp each time the container starts |
 | `MAX_DURATION` | `600` | Refuse videos longer than this many seconds |
 | `STREAM_BUDGET_MS` | `3000` | The longest a trailer lookup takes (AIOMetadata waits 6 s on a title's page, `TRAILER_ADDON_TIMEOUT_MS`). The YouTube search and the Shorts check stop waiting just before it; a title TMDB has not answered for by then gets "try again shortly" (HTTP 503). Either way the lookup finishes in the background and the next request is answered from the cache |
-| `PARTIAL_RECHECK_SECONDS` | `900` | How soon AIOMetadata asks again about a title whose lookup was not complete (at least 60), see [How long AIOMetadata keeps an answer](#how-long-aiometadata-keeps-an-answer) |
-| `OPEN_RECHECK_SECONDS` / `FINAL_RECHECK_SECONDS` | `3600` / `21600` | The same for a complete lookup: while Norwegian text is only possible, and otherwise |
+| `PARTIAL_RECHECK_SECONDS` | `120` | How soon AIOMetadata asks again about a title whose lookup was not complete (at least 60), see [How long AIOMetadata keeps an answer](#how-long-aiometadata-keeps-an-answer) |
+| `OPEN_RECHECK_SECONDS` / `FINAL_RECHECK_SECONDS` | `600` / `21600` | The same for a complete lookup: while Norwegian text is only possible, and otherwise |
 | `PREFETCH_LISTS` | – | MDBList lists, comma separated, whose titles get their subtitles ahead of time, see [Subtitles ahead of time](#subtitles-ahead-of-time) |
 | `PREFETCH_MANIFEST` | – | The manifest URL you gave AIOMetadata, so the same trailers are prepared. Only needed when you changed the settings, or when your TMDB key is in that URL |
 | `PREFETCH_HOURS` | `6` | Hours between the rounds. The first starts two minutes after start-up |
@@ -246,9 +246,9 @@ docker exec -u node trailers-with-subs node src/selftest.js <YouTube id> route=1
 A lookup is incomplete when the YouTube search, the Shorts check or the channel lists were not ready in
 time. The addon gives its links an `expire=` time, so AIOMetadata asks again:
 
-- after 15 minutes when the lookup was incomplete (`PARTIAL_RECHECK_SECONDS`). One that found nothing is
+- after 2 minutes when the lookup was incomplete (`PARTIAL_RECHECK_SECONDS`). One that found nothing is
   answered with 503 instead.
-- after an hour while a trailer says *norsk tekst hvis mulig* (`OPEN_RECHECK_SECONDS`)
+- after 10 minutes while a trailer says *norsk tekst hvis mulig* (`OPEN_RECHECK_SECONDS`)
 - after 6 hours otherwise (`FINAL_RECHECK_SECONDS`)
 
 Direct YouTube links and empty lists cannot carry a time. To have those asked about sooner too, set this in
@@ -259,7 +259,9 @@ TRAILER_ADDON_TTL=21600
 TRAILER_ADDON_EMPTY_TTL=3600
 ```
 
-Asking again costs little: the addon remembers what YouTube said about each video and each search.
+Asking again costs little: the addon remembers what YouTube said about each video and each search. It also
+remembers each title's last trailers for two days, and gives those when a new lookup takes more than 0.3 s, so
+a catalog page has them within the time AIOMetadata waits. That memory is empty after a restart.
 
 ## Troubleshooting
 

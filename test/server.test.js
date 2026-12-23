@@ -23,6 +23,7 @@ const { encodeConfig } = await import('../src/config.js');
 // TMDB stand-in; everything else goes to the real fetch (our own server).
 const realFetch = globalThis.fetch;
 const tmdbCalls = [];
+let slowTitle = 0;
 globalThis.fetch = async (url, opts) => {
   const u = new URL(url);
   if (u.hostname !== 'api.themoviedb.org') return realFetch(url, opts);
@@ -54,6 +55,9 @@ globalThis.fetch = async (url, opts) => {
       { key: 'worksHere01', site: 'YouTube', type: 'Teaser', iso_639_1: 'en', name: 'Teaser' },
     ] },
   };
+  routes['/3/find/tt0000505'] = { movie_results: [{ id: 505 }] };
+  routes['/3/movie/505'] = { title: 'Slow', original_language: 'en', genres: [], videos: { results: [{ key: 'slowtitle01', site: 'YouTube', type: 'Trailer', iso_639_1: 'en', name: 'Trailer' }] } };
+  if (u.pathname === '/3/movie/505' && slowTitle) await new Promise((r) => setTimeout(r, slowTitle));
   if (u.pathname === '/3/find/tt8888888') {
     await new Promise((r) => setTimeout(r, 700)); // TMDB busy with a catalog warm-up
     return { ok: true, status: 200, json: async () => ({ movie_results: [{ id: 438631 }] }) };
@@ -143,19 +147,19 @@ test('an incomplete answer is asked about again soon, and its links still play',
   const { streams } = await res.json();
   assert.equal(streams.length, 1);
   const ttl = aioLifetime(streams);
-  assert.ok(ttl > 890 && ttl <= 900, `kept ${ttl}s`);
+  assert.ok(ttl > 110 && ttl <= 120, `kept ${ttl}s`);
   // 502: the signature is accepted and only the (missing) download fails.
   assert.equal((await fetch(streams[0].url)).status, 502);
 
   const complete = await (await fetch(`${base}/stream/movie/tt1160419.json`)).json();
   const open = aioLifetime(complete.streams); // Norwegian text may still come
-  assert.ok(open > 3590 && open <= 3600, `kept ${open}s`);
+  assert.ok(open > 590 && open <= 600, `kept ${open}s`);
 });
 
 test('an incomplete answer without trailers is an error, not "no trailers" for a day', async () => {
   const res = await fetch(`${base}/stream/movie/tt0000501.json`);
   assert.equal(res.status, 503);
-  assert.equal(res.headers.get('retry-after'), '900');
+  assert.equal(res.headers.get('retry-after'), '120');
 });
 
 test('a trailer known to have no captions is not said to have Norwegian text', async () => {
@@ -242,6 +246,23 @@ test('a lookup that takes too long is answered at once and finished in the backg
   assert.equal(again.status, 200);
   assert.ok(Date.now() - t1 < 200, 'the finished lookup was cached');
   assert.equal((await again.json()).streams.length, 2);
+});
+
+test('while a title is looked up again, its last trailers are given at once', async (t) => {
+  const get = () => fetch(`${base}/stream/movie/tt0000505.json`);
+  const first = await (await get()).json();
+  assert.equal(first.streams.length, 1);
+  slowTitle = 1000; // longer than the whole budget
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 13 * 60 * 60 * 1000 });
+  const started = performance.now();
+  const res = await get();
+  assert.equal(res.status, 200);
+  assert.ok(performance.now() - started < 390, `took ${performance.now() - started} ms`);
+  const { streams } = await res.json();
+  assert.equal(streams[0].title, first.streams[0].title);
+  const ttl = aioLifetime(streams);
+  assert.ok(ttl > 110 && ttl <= 120, `kept ${ttl}s`);
+  slowTitle = 0;
 });
 
 test('configure page renders with the settings filled in', async () => {
