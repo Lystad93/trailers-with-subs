@@ -78,7 +78,13 @@ export const env = {
   channelDepth: num(process.env.CHANNEL_DEPTH, 1500),
   channelRecent: num(process.env.CHANNEL_RECENT, 60),
   // MDBList lists whose titles get their subtitles fetched and translated before anyone presses play.
+  prefetchLists: (process.env.PREFETCH_LISTS || '').split(',').map((s) => s.trim()).filter(Boolean),
   // The manifest URL AIOMetadata uses, so the same trailers are prepared as it is given. Empty = default settings.
+  prefetchManifest: (process.env.PREFETCH_MANIFEST || '').trim(),
+  prefetchHours: Math.max(1, num(process.env.PREFETCH_HOURS, 6)),
+  // Trailers asked about per round, and the pause between them: YouTube blocks servers that ask too much.
+  prefetchMax: Math.max(1, num(process.env.PREFETCH_MAX, 60)),
+  prefetchGapMs: Math.max(0, num(process.env.PREFETCH_GAP_SECONDS, 15)) * 1000,
   logLevel: process.env.LOG_LEVEL || 'info',
   // Translate subtitles ourselves instead of asking YouTube (whose translations are rate limited).
   geminiKey: (process.env.GEMINI_API_KEY || '').trim(),

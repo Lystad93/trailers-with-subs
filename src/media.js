@@ -418,7 +418,7 @@ const TRANSIENT = /HTTP Error (429|5\d\d)|timed out|Connection|Temporary failure
 // rebuilds don't ask YouTube or the translator again. 'm' holds only human-made Norwegian.
 const subCachePath = (videoId, auto) => path.join(env.cacheDir, 'subs', `${videoId}.${auto ? 'a' : 'm'}.srt`);
 
-async function readSubCache(videoId, auto) {
+export async function readSubCache(videoId, auto) {
   for (const p of auto ? [subCachePath(videoId, true), subCachePath(videoId, false)] : [subCachePath(videoId, false)]) {
     try {
       const srt = await fsp.readFile(p, 'utf8');
@@ -432,7 +432,7 @@ async function readSubCache(videoId, auto) {
 
 // One subtitle task per video at a time. It outlives the build that started it, so subtitles
 // that were too slow for the first play are in the cache for the next. Resolves to
-// { srt, how } or { srt: null, transient }; never rejects.
+// { srt, how } or { srt: null, transient, none }; never rejects. none: the video has no usable track.
 const subTasks = new Map();
 
 export function norwegianSubtitles(videoId, info, auto, deps = {}) {
@@ -466,7 +466,7 @@ async function loadNorwegianSubtitles(videoId, info, auto, deps) {
     const manual = Object.keys(info?.subtitles || {}).filter((k) => k !== 'live_chat');
     const captions = Object.keys(info?.automatic_captions || {});
     log.info(`${videoId}: no usable subtitle tracks (subtitles: ${manual.join(', ') || 'none'}; auto captions: ${captions.length ? captions.slice(0, 8).join(', ') + (captions.length > 8 ? ', …' : '') : 'none'})`);
-    return { srt: null, transient: false };
+    return { srt: null, transient: false, none: true };
   }
 
   // Its own folder: the build's folder may be gone before a slow subtitle arrives.
