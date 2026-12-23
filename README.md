@@ -169,6 +169,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `LIBRETRANSLATE_URL` / `LIBRETRANSLATE_API_KEY` | – | Or translate with a LibreTranslate server, e.g. `http://libretranslate:5000` |
 | `YTDLP_COOKIES` | – | Path to a cookies.txt, if YouTube asks you to sign in |
 | `YTDLP_ARGS` | – | Extra yt-dlp arguments, e.g. `--extractor-args youtube:player_client=…` |
+| `YTDLP_PROXY_FALLBACK` | `0` | `1` = when the proxy in `YTDLP_ARGS` does not answer (tried twice), ask YouTube without it for 2 minutes. Only useful when YouTube accepts the server's own address |
 | `YTDLP_AUTO_UPDATE` | `1` | Update yt-dlp each time the container starts |
 | `MAX_DURATION` | `600` | Refuse videos longer than this many seconds |
 | `STREAM_BUDGET_MS` | `3000` | The longest a trailer lookup takes (AIOMetadata waits 6 s on a title's page, `TRAILER_ADDON_TIMEOUT_MS`). The YouTube search and the Shorts check stop waiting just before it; a title TMDB has not answered for by then gets "try again shortly" (HTTP 503). Either way the lookup finishes in the background and the next request is answered from the cache |

@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { env, log } from './env.js';
-import { getInfo, forgetInfo, pickFormats, subtitlePlan, runYtdlp, baseArgs, BOT_CHECK, botCheckHint } from './youtube.js';
+import { PROXY_DOWN, getInfo, forgetInfo, pickFormats, subtitlePlan, runYtdlp, baseArgs, BOT_CHECK, botCheckHint } from './youtube.js';
 import { noteShort } from './shorts.js';
 import { loadNoSubs, noteNoSubs, forgetNoSubs, NO_CAPTIONS_MS } from './nosubs.js';
 import { translateCues, translatorName } from './translate.js';
@@ -163,10 +163,11 @@ export function startJob(videoId, profileStr, profile, deps = {}) {
         },
       });
       const { outPath: out, retrySubs, retryMs } = await build(workDir).catch(async (err) => {
-        // YouTube's download links sometimes refuse (403) though they are fresh. New links
-        // usually work, as long as no viewer has been given part of the first attempt.
-        if (!/HTTP Error 403/.test(err.message) || job.partPath) throw err;
-        log.warn(`${videoId}: YouTube refused the download (HTTP 403); fetching new links and trying once more`);
+        // YouTube's download links sometimes refuse (403) though they are fresh, and a proxy can
+        // drop out. New links usually work, as long as no viewer has been given part of the first attempt.
+        const refused = /HTTP Error 403/.test(err.message);
+        if (!(refused || PROXY_DOWN.test(err.message)) || job.partPath) throw err;
+        log.warn(`${videoId}: ${refused ? 'YouTube refused the download (HTTP 403)' : 'the proxy failed'}; fetching new links and trying once more`);
         forgetInfo(videoId);
         const again = path.join(workDir, 'again');
         await fsp.mkdir(again, { recursive: true });
@@ -268,16 +269,16 @@ function trackTypes(file) {
 }
 
 // Spawns yt-dlp writing one format to stdout, using the info already fetched.
-function defaultOpenSource(infoPath, formatId) {
-  return spawn(env.ytdlp, [...baseArgs(), '--quiet', '--load-info-json', infoPath, '-f', formatId, '-o', '-'], {
+function defaultOpenSource(infoPath, formatId, info) {
+  return spawn(env.ytdlp, [...baseArgs({ direct: info?.fetchedDirect }), '--quiet', '--load-info-json', infoPath, '-f', formatId, '-o', '-'], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
 
-async function defaultFetchSubtitle(infoPath, subKey, workDir) {
+async function defaultFetchSubtitle(infoPath, subKey, workDir, info) {
   await runYtdlp(
     ['--load-info-json', infoPath, '--skip-download', '--write-subs', '--write-auto-subs', '--sub-langs', subKey, '--sub-format', 'vtt', '-o', path.join(workDir, 'sub.%(ext)s')],
-    { timeoutMs: 60000 }
+    { timeoutMs: 60000, ...(info?.fetchedDirect ? { direct: true } : {}) }
   );
   const file = (await fsp.readdir(workDir)).find((f) => f.startsWith('sub.') && f.endsWith('.vtt'));
   if (!file) return null;
@@ -318,7 +319,7 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
   const sources = picked.muxed ? [picked.muxed] : [picked.video, picked.audio];
 
   // Start the downloads now: their pipes fill while the subtitles are fetched and translated.
-  const procs = sources.map((f) => openSource(infoPath, f.format_id));
+  const procs = sources.map((f) => openSource(infoPath, f.format_id, info));
   // Node throws away the output of a child that exits before anyone reads it, so collect it from
   // the start. A few megabytes of head start per stream also get the picture going sooner.
   const feeds = procs.map((p) => p.stdout.pipe(new PassThrough({ highWaterMark: 8 * 1024 * 1024 })));
@@ -449,7 +450,7 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
   }
 }
 
-const TRANSIENT = /HTTP Error (429|5\d\d)|timed out|Connection|Temporary failure|reset by peer/i;
+const TRANSIENT = /ProxyError|Socks|HTTP Error (429|5\d\d)|timed out|Connection|Temporary failure|reset by peer/i;
 
 // Norwegian subtitles are kept per video, so other profiles (burned / soft / quality) and
 // rebuilds don't ask YouTube or the translator again. 'm' holds only human-made Norwegian.
@@ -521,7 +522,7 @@ async function loadNorwegianSubtitles(videoId, info, auto, deps) {
     for (const choice of plan) {
       for (let attempt = 1; attempt <= 2 && Date.now() < deadline; attempt++) {
         try {
-          const vtt = await fetchSubtitle(infoPath, choice.key, dir);
+          const vtt = await fetchSubtitle(infoPath, choice.key, dir, info);
           let srt;
           let count;
           let how = `"${choice.key}", ${choice.kind}`;

@@ -7,17 +7,54 @@ import { Memo } from './memo.js';
 export const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 const NORWEGIAN = /^(nb|no|nn)(?:[-_]|$)/i;
 
-export function baseArgs() {
+const isProxyArg = (a) => /^--proxy(=|$)/.test(a);
+
+// direct: leave out the proxy in YTDLP_ARGS.
+export function baseArgs({ direct = false } = {}) {
   const args = ['--no-warnings', '--no-playlist', '--no-progress'];
   if (env.jsRuntime) args.push('--js-runtimes', env.jsRuntime);
   if (env.cookies) args.push('--cookies', env.cookies);
-  return [...args, ...env.ytdlpArgs];
+  if (!direct) return [...args, ...env.ytdlpArgs];
+  const own = env.ytdlpArgs.filter((a, i, all) => !isProxyArg(a) && all[i - 1] !== '--proxy');
+  return [...args, ...own, '--proxy', '']; // empty = no proxy, whatever the environment says
+}
+
+// The proxy itself failed; YouTube was never reached.
+export const PROXY_DOWN = /ProxyError|Socks\w*Error|SocksHTTPS?Connection|Unable to connect to proxy/i;
+const PROXY_REST_MS = 2 * 60 * 1000;
+let directUntil = 0;
+
+// A proxy such as WARP loses its connection now and then, often for a moment: try once more, then
+// (with YTDLP_PROXY_FALLBACK=1) without it. While it is down, later calls go direct at once.
+// Resolves with `direct`: YouTube's download links only work from the address that asked for them.
+export async function runYtdlp(args, { direct, ...options } = {}) {
+  if (direct !== undefined || !env.ytdlpArgs.some(isProxyArg)) {
+    return { ...(await spawnYtdlp(args, { ...options, direct })), direct: Boolean(direct) };
+  }
+  if (Date.now() >= directUntil) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return { ...(await spawnYtdlp(args, options)), direct: false };
+      } catch (err) {
+        if (!PROXY_DOWN.test(err.message)) throw err;
+        if (attempt === 1) {
+          await new Promise((r) => setTimeout(r, env.proxyRetryMs));
+          continue;
+        }
+        logThrottled('proxy-down', 60 * 1000, 'warn', `The proxy in YTDLP_ARGS does not reach YouTube${env.proxyFallback ? '; going without it for 2 minutes' : ' (YTDLP_PROXY_FALLBACK=1 goes without it when that happens)'}`);
+        if (!env.proxyFallback) throw err;
+        directUntil = Date.now() + PROXY_REST_MS;
+        break;
+      }
+    }
+  }
+  return { ...(await spawnYtdlp(args, { ...options, direct: true })), direct: true };
 }
 
 // allowPartial: a long listing that YouTube cuts short still prints what it got; accept that.
-export function runYtdlp(args, { timeoutMs = 60000, allowPartial = false } = {}) {
+function spawnYtdlp(args, { timeoutMs = 60000, allowPartial = false, direct = false } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(env.ytdlp, [...baseArgs(), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(env.ytdlp, [...baseArgs({ direct }), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
@@ -43,10 +80,10 @@ export function getInfo(videoId) {
   if (!YT_ID.test(videoId)) return Promise.reject(new Error('bad video id'));
   // googlevideo links expire after ~6h; keep well inside that.
   return infoMemo.wrap(videoId, 60 * 60 * 1000, async () => {
-    const { stdout } = await runYtdlp(['-J', '--write-subs', '--write-auto-subs', '--', `https://www.youtube.com/watch?v=${videoId}`], {
+    const { stdout, direct } = await runYtdlp(['-J', '--write-subs', '--write-auto-subs', '--', `https://www.youtube.com/watch?v=${videoId}`], {
       timeoutMs: 90000,
     });
-    return JSON.parse(stdout);
+    return { ...JSON.parse(stdout), fetchedDirect: direct };
   });
 }
 

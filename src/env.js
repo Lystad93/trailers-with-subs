@@ -43,6 +43,9 @@ export const env = {
   ytdlp: process.env.YTDLP_PATH || 'yt-dlp',
   ytdlpArgs: splitArgs(process.env.YTDLP_ARGS || ''),
   cookies: process.env.YTDLP_COOKIES || '',
+  // When the proxy in YTDLP_ARGS does not answer: ask YouTube without it.
+  proxyFallback: process.env.YTDLP_PROXY_FALLBACK === '1',
+  proxyRetryMs: num(process.env.YTDLP_PROXY_RETRY_MS, 2000),
   // yt-dlp needs a JavaScript runtime for YouTube; Node is already here.
   jsRuntime: process.env.YTDLP_JS_RUNTIME ?? 'node',
   ffmpeg: process.env.FFMPEG_PATH || 'ffmpeg',
