@@ -50,11 +50,14 @@ function json(res, status, body, maxAge = 0) {
 const streamMemo = new Memo({ max: 20000 });
 const LATE = Symbol('late');
 // AIOMetadata keeps an answer for a day, but drops it 5 minutes before the first `expire=` time
-// among its links. An incomplete answer gets one, so the title is asked about again soon.
+// among its links. Every answer gets one: soon when something may change, so that new subtitles, a
+// blocked trailer or a new upload do not take a day to show. Asking again is cheap, because what
+// YouTube said is remembered here. Direct YouTube links cannot carry it.
+const recheckSeconds = (streams) => (streams.partial ? env.partialRecheckSeconds : streams.open ? env.openRecheckSeconds : env.finalRecheckSeconds);
 const AIO_EXPIRY_MARGIN_SECONDS = 300;
 
-export function withExpiry(streams, recheckSeconds = env.partialRecheckSeconds, now = Date.now()) {
-  const expire = Math.floor(now / 1000) + recheckSeconds + AIO_EXPIRY_MARGIN_SECONDS;
+export function withExpiry(streams, seconds = env.partialRecheckSeconds, now = Date.now()) {
+  const expire = Math.floor(now / 1000) + seconds + AIO_EXPIRY_MARGIN_SECONDS;
   return streams.map((s) => (s.url ? { ...s, url: `${s.url}?expire=${expire}` } : s));
 }
 
@@ -75,6 +78,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
   streams.state = stateOf(streams.videos, config.auto);
   for (const t of trailers) {
     const text = t.mode === 'sub' ? textOf(t.videoId, config.auto) : null;
+    if (text === 'unknown') streams.open = true;
     const title = `${text ? t.label.replace('norsk tekst', TEXT[text]) : t.label} — ${t.name}`;
     const flag = FLAG[t.lang] || '🇳🇴';
     const direct = !isBlockedForViewer(t.videoId);
@@ -184,7 +188,7 @@ async function route(req, res) {
     const deadline = started + Math.max(0, env.streamBudgetMs - 300);
     const kept = streamMemo.get(cacheKey);
     if (kept && kept.state !== stateOf(kept.videos, config.auto)) streamMemo.store.delete(cacheKey);
-    const work = streamMemo.wrap(cacheKey, (v) => (v.partial ? Math.min(600, env.partialRecheckSeconds) * 1000 : (v.length ? 6 : 1) * 60 * 60 * 1000), () => buildStreams(type, id, config, origin, { deadline }));
+    const work = streamMemo.wrap(cacheKey, (v) => (v.partial ? Math.min(600, env.partialRecheckSeconds) * 1000 : 60 * 60 * 1000), () => buildStreams(type, id, config, origin, { deadline }));
     let timer;
     const late = new Promise((r) => (timer = setTimeout(() => r(LATE), env.streamBudgetMs)));
     try {
@@ -200,8 +204,8 @@ async function route(req, res) {
         res.setHeader('Retry-After', String(env.partialRecheckSeconds));
         return json(res, 503, { streams: [], error: 'The search is not complete, try again later' });
       }
-      if (streams.partial) return json(res, 200, { streams: withExpiry(streams) }, Math.min(600, env.partialRecheckSeconds));
-      return json(res, 200, { streams }, streams.length ? 6 * 3600 : 3600);
+      const seconds = recheckSeconds(streams);
+      return json(res, 200, { streams: withExpiry(streams, seconds) }, Math.min(600, seconds));
     } catch (err) {
       // An error status makes AIOMetadata try again later; an empty list would be kept for a day.
       logThrottled('stream-error', 60000, 'warn', `stream ${type}/${id}: ${err.message}`);

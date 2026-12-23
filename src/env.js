@@ -68,6 +68,9 @@ export const env = {
   streamBudgetMs: num(process.env.STREAM_BUDGET_MS, 3000),
   // How soon AIOMetadata should ask again about a title whose lookup was not complete.
   partialRecheckSeconds: Math.max(60, num(process.env.PARTIAL_RECHECK_SECONDS, 900)),
+  // The same for a complete answer: while Norwegian text is only possible, and once nothing is open.
+  openRecheckSeconds: Math.max(60, num(process.env.OPEN_RECHECK_SECONDS, 3600)),
+  finalRecheckSeconds: Math.max(60, num(process.env.FINAL_RECHECK_SECONDS, 6 * 3600)),
   // How long a stream request may wait for the YouTube search fallback (within STREAM_BUDGET_MS).
   searchBudgetMs: num(process.env.SEARCH_BUDGET_MS, 2500),
   // YouTube searches allowed to wait in line; more are skipped (catalog warm-ups ask about hundreds of titles).

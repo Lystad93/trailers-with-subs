@@ -176,6 +176,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `MAX_DURATION` | `600` | Refuse videos longer than this many seconds |
 | `STREAM_BUDGET_MS` | `3000` | The longest a trailer lookup takes (AIOMetadata waits 6 s on a title's page, `TRAILER_ADDON_TIMEOUT_MS`). The YouTube search and the Shorts check stop waiting just before it; a title TMDB has not answered for by then gets "try again shortly" (HTTP 503). Either way the lookup finishes in the background and the next request is answered from the cache |
 | `PARTIAL_RECHECK_SECONDS` | `900` | How soon AIOMetadata asks again about a title whose lookup was not complete (at least 60), see [How long AIOMetadata keeps an answer](#how-long-aiometadata-keeps-an-answer) |
+| `OPEN_RECHECK_SECONDS` / `FINAL_RECHECK_SECONDS` | `3600` / `21600` | The same for a complete lookup: while Norwegian text is only possible, and otherwise |
 | `PREFETCH_LISTS` | – | MDBList lists, comma separated, whose titles get their subtitles ahead of time, see [Subtitles ahead of time](#subtitles-ahead-of-time) |
 | `PREFETCH_MANIFEST` | – | The manifest URL you gave AIOMetadata, so the same trailers are prepared. Only needed when you changed the settings, or when your TMDB key is in that URL |
 | `PREFETCH_HOURS` | `6` | Hours between the rounds. The first starts two minutes after start-up |
@@ -238,14 +239,27 @@ docker exec -u node trailers-with-subs node src/selftest.js <YouTube id> route=1
 |---|---|
 | Catalog page | Waits 1.5 s in all (`TRAILER_ADDON_CATALOG_WAIT_MS`). Titles not answered by then show TMDB's trailer that time. Leave it at the default |
 | Title page | Waits up to 6 s (`TRAILER_ADDON_TIMEOUT_MS`) |
-| Trailers, or an empty list | Kept for 24 hours (`TRAILER_ADDON_TTL`, `TRAILER_ADDON_EMPTY_TTL`) |
+| Only direct YouTube links, or an empty list | Kept for 24 hours (`TRAILER_ADDON_TTL`, `TRAILER_ADDON_EMPTY_TTL`) |
 | A link with `expire=<unix time>` | The answer is dropped 5 minutes before that time, after 60 s at the earliest |
 | An error, such as 503 | Not kept: it asks again next time |
 
 A lookup is incomplete when the YouTube search, the Shorts check or the channel lists were not ready in
-time. Its links then get an `expire=` time, so AIOMetadata asks again after `PARTIAL_RECHECK_SECONDS`, and
-an incomplete lookup that found nothing is answered with 503. An incomplete answer with only YouTube ids
-has no link to carry the time and is kept for the full 24 hours.
+time. The addon gives its links an `expire=` time, so AIOMetadata asks again:
+
+- after 15 minutes when the lookup was incomplete (`PARTIAL_RECHECK_SECONDS`). One that found nothing is
+  answered with 503 instead.
+- after an hour while a trailer says *norsk tekst hvis mulig* (`OPEN_RECHECK_SECONDS`)
+- after 6 hours otherwise (`FINAL_RECHECK_SECONDS`)
+
+Direct YouTube links and empty lists cannot carry a time. To have those asked about sooner too, set this in
+**AIOMetadata's** environment (or in its dashboard, under Cache):
+
+```bash
+TRAILER_ADDON_TTL=21600
+TRAILER_ADDON_EMPTY_TTL=3600
+```
+
+Asking again costs little: the addon remembers what YouTube said about each video and each search.
 
 ## Troubleshooting
 
@@ -260,7 +274,7 @@ has no link to carry the time and is kept for the full 24 hours.
   auto-generated subtitles. The trailer still plays. The logs say which track was used. A trailer's
   name says *norsk tekst* only when its subtitles are fetched already, *norsk tekst hvis mulig* before anyone
   has asked for them, and *uten tekst* once the video is known to have no captions. AIOMetadata shows the old
-  name for up to 24 hours.
+  name until it asks again.
 - **"This video is available in United States, Canada …"** in the logs. The trailer is limited to other
   countries than the server's. The addon remembers that for three days, offers the title's other trailers
   instead, and sends a player that still has the old link to one of them. When all of them
@@ -283,7 +297,7 @@ has no link to carry the time and is kept for the full 24 hours.
 - **Which trailers did a title get?** The log lists them each time AIOMetadata asks: the heading,
   and whether it is a YouTube id or served by the addon. No line for a title means AIOMetadata
   answered from its own cache and never asked.
-- **Changes don't show up.** AIOMetadata caches trailer lists for 24 hours (`TRAILER_ADDON_TTL`), per
+- **Changes don't show up.** AIOMetadata [caches trailer lists](#how-long-aiometadata-keeps-an-answer), per
   manifest URL. Changing any setting gives a new URL and so a fresh start.
 - **Lots of requests when AIOMetadata starts.** Its catalog warm-up asks about every title at once. TMDB
   calls are queued and rate limited, and when TMDB still fails the addon answers with an error

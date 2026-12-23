@@ -118,8 +118,11 @@ export async function resolveTmdb(type, id, key, fetchImpl) {
 
 const VIDEO_LANGS = 'no,nb,nn,en,null';
 
+// New trailers come for titles that are new or not out yet; the others hardly change.
+export const titleTtl = (data) => (!data?.date || Date.now() - Date.parse(data.date) < 180 * DAY ? 3 : 12) * 60 * 60 * 1000;
+
 export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
-  return memo.wrap(`title:${tmdbType}:${tmdbId}`, 12 * 60 * 60 * 1000, async () => {
+  return memo.wrap(`title:${tmdbType}:${tmdbId}`, titleTtl, async () => {
     const details = await tmdbGet(
       `/${tmdbType}/${tmdbId}`,
       { language: 'en-US', append_to_response: 'videos,translations', include_video_language: VIDEO_LANGS },

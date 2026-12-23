@@ -108,7 +108,7 @@ test('stream response is what AIOMetadata expects, and links play', async () => 
   assert.equal(parsed[0].ytId, 'NOduneNO001');
   assert.equal(parsed[0].url, undefined);
   assert.equal(parsed[1].title, '🇬🇧 Engelsk · norsk tekst hvis mulig — Official Main Trailer');
-  assert.match(parsed[1].url, /\/play\/n9xhJrPXop4\/sub\.1080\.h264\.soft\.a\/[\w-]{16}\.mkv$/);
+  assert.match(parsed[1].url, /\/play\/n9xhJrPXop4\/sub\.1080\.h264\.soft\.a\/[\w-]{16}\.mkv\?expire=\d+$/);
   assert.ok(tmdbCalls.every((u) => u.searchParams.get('api_key') === 'server-key'));
 
   // Tampering with the profile breaks the signature.
@@ -148,7 +148,8 @@ test('an incomplete answer is asked about again soon, and its links still play',
   assert.equal((await fetch(streams[0].url)).status, 502);
 
   const complete = await (await fetch(`${base}/stream/movie/tt1160419.json`)).json();
-  assert.equal(aioLifetime(complete.streams), 86400);
+  const open = aioLifetime(complete.streams); // Norwegian text may still come
+  assert.ok(open > 3590 && open <= 3600, `kept ${open}s`);
 });
 
 test('an incomplete answer without trailers is an error, not "no trailers" for a day', async () => {
@@ -172,6 +173,8 @@ test('a trailer known to have no captions is not said to have Norwegian text', a
   fs.writeFileSync(path.join(tmp, 'subs', 'n9xhJrPXop4.a.srt'), 'tekst');
   assert.equal((await listed()).title, '🇬🇧 Engelsk · norsk tekst — Official Main Trailer');
   assert.equal((await listed()).name, '🇳🇴 Tekstet');
+  const final = aioLifetime([await listed()]);
+  assert.ok(final > 21590 && final <= 21600, `kept ${final}s`);
 });
 
 test('a trailer blocked in this country is replaced by the next one, also behind an old link', async () => {
