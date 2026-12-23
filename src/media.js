@@ -16,11 +16,16 @@ import { vttToSrt, parseVtt, cleanCues, cuesToSrt } from './subtitles.js';
 
 let secret = env.secret;
 
-export async function initMedia() {
-  await fsp.mkdir(path.join(env.cacheDir, 'work'), { recursive: true });
+// Where unfinished files live. The self-test has a folder of its own: it runs next to the server,
+// and each clears its own folder when it starts.
+let workRoot = path.join(env.cacheDir, 'work');
+
+export async function initMedia({ work = 'work' } = {}) {
+  workRoot = path.join(env.cacheDir, work);
+  await fsp.mkdir(workRoot, { recursive: true });
   // Unfinished work from a previous run is useless.
-  for (const entry of await fsp.readdir(path.join(env.cacheDir, 'work'))) {
-    await fsp.rm(path.join(env.cacheDir, 'work', entry), { recursive: true, force: true });
+  for (const entry of await fsp.readdir(workRoot)) {
+    await fsp.rm(path.join(workRoot, entry), { recursive: true, force: true });
   }
   // Files from versions before 2.0 (MP4) are never served again.
   for (const name of await fsp.readdir(env.cacheDir)) {
@@ -140,7 +145,7 @@ export function startJob(videoId, profileStr, profile, deps = {}) {
 
   job.done = (async () => {
     await acquire();
-    const workDir = path.join(env.cacheDir, 'work', `${key}-${Date.now()}`);
+    const workDir = path.join(workRoot, `${key}-${Date.now()}`);
     try {
       await fsp.mkdir(workDir, { recursive: true });
       const build = (dir) => buildVideo(videoId, profile, dir, {
@@ -507,7 +512,7 @@ async function loadNorwegianSubtitles(videoId, info, auto, deps) {
   }
 
   // Its own folder: the build's folder may be gone before a slow subtitle arrives.
-  const dir = await fsp.mkdtemp(path.join(env.cacheDir, 'work', 'subs-'));
+  const dir = await fsp.mkdtemp(path.join(workRoot, 'subs-'));
   const infoPath = path.join(dir, 'info.json');
   await fsp.writeFile(infoPath, JSON.stringify(info));
   const deadline = Date.now() + 25000;

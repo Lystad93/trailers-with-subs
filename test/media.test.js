@@ -356,6 +356,16 @@ test('with a translator, the English track is translated and YouTube translation
   assert.deepEqual(tried, ['en']);
 });
 
+test('the server and the self-test do not clear each other\'s unfinished work', async () => {
+  const at = (dir) => path.join(process.env.CACHE_DIR, dir, 'busy');
+  for (const dir of ['work', 'selftest']) fs.mkdirSync(at(dir), { recursive: true });
+  await media.initMedia({ work: 'selftest' });
+  assert.deepEqual([fs.existsSync(at('work')), fs.existsSync(at('selftest'))], [true, false]);
+  fs.mkdirSync(at('selftest'));
+  await media.initMedia();
+  assert.deepEqual([fs.existsSync(at('work')), fs.existsSync(at('selftest'))], [false, true]);
+});
+
 test('files from before 2.0 are cleared at start-up', { skip: !hasFfmpeg }, async () => {
   const old = path.join(process.env.CACHE_DIR, 'oldoldoldol_sub-1080-h264-burn-a.mp4');
   fs.writeFileSync(old, 'x');

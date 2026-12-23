@@ -16,8 +16,9 @@ if (!videoId) {
 }
 const profile = { mode: 'sub', q: 1080, codec: 'h264', subs: process.argv[3] === 'burn' ? 'burn' : 'soft', auto: true };
 
-await initMedia();
-const workDir = await fsp.mkdtemp(path.join(env.cacheDir, 'work', 'selftest-'));
+const work = 'selftest';
+await initMedia({ work });
+const workDir = await fsp.mkdtemp(path.join(env.cacheDir, work, 'build-'));
 console.log(`Translator: ${translatorName() || 'none (set GEMINI_API_KEY); YouTube\'s own translation is used'}`);
 console.log(`yt-dlp arguments: ${env.ytdlpArgs.join(' ') || '(none)'}${env.cookies ? ` + cookies ${env.cookies}` : ''}`);
 let failed = false;
