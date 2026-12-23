@@ -63,6 +63,20 @@ test('a reply with the wrong number of lines is asked again, then given up on', 
   await assert.rejects(translateTexts(['a', 'b'], broken.fetchImpl), /did not return 2 translated lines/);
 });
 
+test('a model that cannot get the number of lines right hands over to the next', async () => {
+  resetGeminiForTests();
+  const asked = [];
+  const fetchImpl = async (url, opts) => {
+    asked.push(/models\/([^:]+):/.exec(String(url))[1]);
+    return reply(asked.at(-1) === 'gemini-test' ? ['one'] : ['x', 'y']);
+  };
+  assert.deepEqual(await translateTexts(['a', 'b'], fetchImpl), ['x', 'y']);
+  assert.deepEqual(asked, ['gemini-test', 'gemini-test', 'gemini-3.6-flash']);
+  // It is not set aside: other trailers may go well.
+  await translateTexts(['a'], fetchImpl);
+  assert.equal(asked.at(-1), 'gemini-test');
+});
+
 test('rate limits are temporary, a bad key is not', async () => {
   resetGeminiForTests();
   const busy = fakeGemini(() => ({ ok: false, status: 429, json: async () => ({ error: { message: 'Resource has been exhausted' } }) }));

@@ -10,6 +10,7 @@ import { runYtdlp, baseArgs, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from '.
 import { noteShort } from './shorts.js';
 import { loadNoSubs, noteNoSubs, forgetNoSubs, NO_CAPTIONS_MS } from './nosubs.js';
 import { translateCues, translatorName } from './translate.js';
+import { isBlocked, loadBlocked, noteIfBlocked } from './blocked.js';
 import { vttToSrt, parseVtt, cleanCues, cuesToSrt } from './subtitles.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -36,6 +37,7 @@ export async function initMedia({ work = 'work' } = {}) {
     }
   }
   await loadNoSubs();
+  await loadBlocked();
   if (!secret) {
     const file = path.join(env.cacheDir, '.secret');
     try {
@@ -183,6 +185,7 @@ export function startJob(videoId, profileStr, profile, deps = {}) {
       log.info(`ready: ${key}${retrySubs ? ' (without subtitles for now; rebuilt on a later play)' : ''}`);
       return finalPath(key);
     } catch (err) {
+      await noteIfBlocked(videoId, err);
       failures.set(key, { at: Date.now(), error: err });
       partReject(err);
       job.failed = err;
@@ -457,6 +460,9 @@ const TRANSIENT = /ProxyError|Socks|HTTP Error (429|5\d\d)|timed out|Connection|
 // rebuilds don't ask YouTube or the translator again. 'm' holds only human-made Norwegian.
 const subCachePath = (videoId, auto) => path.join(env.cacheDir, 'subs', `${videoId}.${auto ? 'a' : 'm'}.srt`);
 
+/** Whether the video's Norwegian subtitles are fetched already. */
+export const hasSubs = (videoId, auto) => fs.existsSync(subCachePath(videoId, false)) || (auto && fs.existsSync(subCachePath(videoId, true)));
+
 export async function readSubCache(videoId, auto) {
   for (const p of auto ? [subCachePath(videoId, true), subCachePath(videoId, false)] : [subCachePath(videoId, false)]) {
     try {
@@ -700,6 +706,18 @@ export async function handlePlay(req, res, videoId, profileStr, profile, deps = 
   // the new one replaces it.
   if (fs.existsSync(file) && !getJob(key) && !(await needsRebuild(key, videoId, profile))) return serveFile(req, res, file);
 
+  // Sends the player to another trailer of the same title, when there is one.
+  const elsewhere = async () => {
+    if (!isBlocked(videoId) || fs.existsSync(file)) return false;
+    const location = await deps.alternative?.(videoId, profileStr, profile).catch(() => null);
+    if (!location || res.headersSent) return false;
+    log.info(`${videoId}: cannot be watched from this server; playing another trailer of the title instead`);
+    res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
+    res.end();
+    return true;
+  };
+  if (await elsewhere()) return;
+
   const job = startJob(videoId, profileStr, profile, deps);
   const range = req.headers.range ? /^bytes=(\d+)-/.exec(req.headers.range) : null;
   const fromStart = !range || Number(range[1]) === 0;
@@ -716,6 +734,7 @@ export async function handlePlay(req, res, videoId, profileStr, profile, deps = 
     return serveFile(req, res, file);
   } catch (err) {
     if (!res.headersSent && fs.existsSync(file)) return serveFile(req, res, file);
+    if (await elsewhere()) return;
     if (!res.headersSent) {
       res.writeHead(502, { 'Content-Type': 'text/plain' });
       res.end(`Could not prepare trailer: ${err.message}`);

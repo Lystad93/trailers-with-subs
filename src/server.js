@@ -4,9 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env, log, logThrottled } from './env.js';
 import { decodeConfig, encodeConfig, makeProfile, parseProfile, DEFAULTS } from './config.js';
-import { findTrailers } from './trailers.js';
-import { initMedia, markUnsubtitled, sign, handlePlay } from './media.js';
+import { findTrailers, findAlternative } from './trailers.js';
+import { initMedia, hasSubs, markUnsubtitled, sign, handlePlay } from './media.js';
 import { noSubs } from './nosubs.js';
+import { isBlocked } from './blocked.js';
 import { Memo } from './memo.js';
 import { YT_ID } from './youtube.js';
 import { routeStatus, checkRoutes } from './ytdlp.js';
@@ -59,14 +60,22 @@ export function withExpiry(streams, recheckSeconds = env.partialRecheckSeconds, 
 
 const FLAG = { no: '🇳🇴', da: '🇩🇰', sv: '🇸🇪' };
 
+// Whether a video has captions is only known once it has been asked for, so Norwegian text is
+// promised only when it is fetched already.
+const TEXT = { ready: 'norsk tekst', none: 'uten tekst', unknown: 'norsk tekst hvis mulig' };
+const textOf = (videoId, auto) => (hasSubs(videoId, auto) ? 'ready' : noSubs(videoId, auto)?.none ? 'none' : 'unknown');
+// What an answer was based on; when it no longer holds, the answer is made again.
+const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'blocked' : textOf(v, auto)}`).join();
+
 export async function buildStreams(type, id, config, origin, deps = {}) {
   const trailers = await findTrailers(type, id, config, { tmdbKey: env.tmdbKey, searchBudgetMs: env.searchBudgetMs, ...deps });
   const streams = [];
   if (trailers.partial) streams.partial = true;
+  streams.videos = trailers.map((t) => t.videoId);
+  streams.state = stateOf(streams.videos, config.auto);
   for (const t of trailers) {
-    // Whether a video has captions is only known once it has been asked for.
-    const without = t.mode === 'sub' && noSubs(t.videoId, config.auto)?.none;
-    const title = `${without ? t.label.replace('norsk tekst', 'uten tekst') : t.label} — ${t.name}`;
+    const text = t.mode === 'sub' ? textOf(t.videoId, config.auto) : null;
+    const title = `${text ? t.label.replace('norsk tekst', TEXT[text]) : t.label} — ${t.name}`;
     const flag = FLAG[t.lang] || '🇳🇴';
     if (t.mode === 'no' && config.ytno) {
       // Nothing is added to a Norwegian trailer, so the player can fetch it from YouTube itself.
@@ -76,7 +85,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
     const profile = makeProfile(t.mode, config);
     const url = `${origin}/play/${t.videoId}/${profile}/${sign(t.videoId, profile)}.mkv`;
     streams.push({
-      name: t.mode === 'no' ? `${flag} Trailer` : without ? 'Trailer' : '🇳🇴 Tekstet',
+      name: t.mode === 'no' ? `${flag} Trailer` : text === 'ready' ? '🇳🇴 Tekstet' : 'Trailer',
       title,
       url,
       behaviorHints: { bingeGroup: `trailers-${t.mode}`, notWebReady: true },
@@ -98,6 +107,15 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
   log.info(`${trailers.film || `${type}/${id}`} (${id}): ${trailers.length ? summary : 'no trailers'}`);
   log.debug(streams.map((st, i) => `  ${i + 1}. ${st.title} [${st.ytId ? `YouTube ${st.ytId}` : 'served by the addon'}]`).join('\n'));
   return streams;
+}
+
+// Where a link to a blocked video is sent. Relative, so it works behind any address or path.
+async function alternative(videoId, profileStr, profile) {
+  const found = await findAlternative(videoId, profile.mode, { tmdbKey: env.tmdbKey, deadline: Date.now() + env.streamBudgetMs });
+  if (!found) return null;
+  const { trailer, config } = found;
+  const next = trailer.mode === profile.mode ? profileStr : makeProfile(trailer.mode, config);
+  return `../../${trailer.videoId}/${next}/${sign(trailer.videoId, next)}.mkv`;
 }
 
 async function route(req, res) {
@@ -126,7 +144,7 @@ async function route(req, res) {
       res.writeHead(403, { 'Content-Type': 'text/plain' });
       return res.end('Bad or unsigned trailer link');
     }
-    return handlePlay(req, res, videoId, profileStr, profile);
+    return handlePlay(req, res, videoId, profileStr, profile, { alternative });
   }
 
   // Optional leading config segment: /<config>/manifest.json, /<config>/stream/...
@@ -163,6 +181,8 @@ async function route(req, res) {
     // lookup carries on and is cached, so the next request for the title is answered at once.
     const started = Date.now();
     const deadline = started + Math.max(0, env.streamBudgetMs - 300);
+    const kept = streamMemo.get(cacheKey);
+    if (kept && kept.state !== stateOf(kept.videos, config.auto)) streamMemo.store.delete(cacheKey);
     const work = streamMemo.wrap(cacheKey, (v) => (v.partial ? Math.min(600, env.partialRecheckSeconds) * 1000 : (v.length ? 6 : 1) * 60 * 60 * 1000), () => buildStreams(type, id, config, origin, { deadline }));
     let timer;
     const late = new Promise((r) => (timer = setTimeout(() => r(LATE), env.streamBudgetMs)));

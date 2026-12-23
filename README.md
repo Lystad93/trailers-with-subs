@@ -255,8 +255,14 @@ has no link to carry the time and is kept for the full 24 hours.
   track, an ordinary request, and translates it itself. Without one it retries, and if YouTube still
   refuses, plays the trailer without subtitles and tries again 10 minutes later.
 - **No subtitles on a trailer.** The video has no captions at all (music-only trailers), or you have turned off
-  auto-generated subtitles. The trailer still plays. The logs say which track was used. Once the addon knows a
-  video has no captions, its name says *uten tekst*, but AIOMetadata shows the old name for up to 24 hours.
+  auto-generated subtitles. The trailer still plays. The logs say which track was used. A trailer's
+  name says *norsk tekst* only when its subtitles are fetched already, *norsk tekst hvis mulig* before anyone
+  has asked for them, and *uten tekst* once the video is known to have no captions. AIOMetadata shows the old
+  name for up to 24 hours.
+- **"This video is available in United States, Canada …"** in the logs. The trailer is limited to other
+  countries than the server's. The addon remembers that for three days, offers the title's other trailers
+  instead, and sends a player that still has the old link to one of them. Only a title without another
+  trailer gives an error (502).
 - **Subtitles are still missing on a later play, and you use Cloudflare.** Cloudflare caches `.mkv` files.
   Before 2.4.1 it could keep a trailer without subtitles for a day. After updating, purge the cache once
   (Cloudflare → Caching → Configuration → *Purge Everything*).

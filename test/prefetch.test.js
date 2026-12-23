@@ -129,6 +129,19 @@ test('the round ends after three failures in a row', async () => {
   assert.match(counts.stopped, /3 failures/);
 });
 
+test('a trailer blocked in this country gives way to the title\'s next one', async () => {
+  const { isBlocked } = await import('../src/blocked.js');
+  const { counts, asked } = await round(1, () => ({ srt: 'tekst' }), {
+    find: async () => ['geoblocked1', 'nexttrailer'].filter((v) => !isBlocked(v)).map((videoId) => ({ videoId, mode: 'sub' })),
+    loadInfo: async (videoId) => {
+      if (videoId === 'geoblocked1') throw new Error('yt-dlp exited 1: This video is available in Canada, United States.');
+      return { id: videoId };
+    },
+  });
+  assert.deepEqual(asked, ['nexttrailer']);
+  assert.deepEqual([counts.blocked, counts.fetched, counts.failed], [1, 1, 0]);
+});
+
 test('a round asks about at most PREFETCH_MAX trailers; the next one goes on from there', async () => {
   const srt = () => ({ srt: 'tekst' });
   assert.deepEqual((await round(3, srt, { max: 2 })).asked, [videoOf(1), videoOf(2)]);

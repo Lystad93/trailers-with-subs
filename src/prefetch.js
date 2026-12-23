@@ -8,11 +8,12 @@ import { getInfo } from './youtube.js';
 import { MAIN, routeStatus, noteRouteError, BOT_CHECK, RATE_LIMITED, botCheckHint } from './ytdlp.js';
 import { norwegianSubtitles, readSubCache } from './media.js';
 import { noSubs, noteNoSubs } from './nosubs.js';
+import { noteIfBlocked } from './blocked.js';
 
 const HOUR = 60 * 60 * 1000;
 const FIRST_RUN_MS = 2 * 60 * 1000; // lets the channel lists load first
 const MAX_FAILURES_IN_A_ROW = 3;
-const GONE = /Video unavailable|Private video|has been removed|no longer available|not available in your country|confirm your age/i;
+const GONE = /Video unavailable|confirm your age/i;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -91,7 +92,7 @@ export async function runPrefetch({
   loadInfo = mainInfo,
   subtitles = norwegianSubtitles,
 } = {}) {
-  const counts = { titles: 0, fetched: 0, ready: 0, noTrailer: 0, noSubtitles: 0, failed: 0, stopped: null };
+  const counts = { titles: 0, fetched: 0, ready: 0, noTrailer: 0, noSubtitles: 0, blocked: 0, failed: 0, stopped: null };
   const titles = new Map();
   for (const list of lists) {
     try {
@@ -112,7 +113,8 @@ export async function runPrefetch({
     if (failuresInARow >= MAX_FAILURES_IN_A_ROW) counts.stopped = `${failuresInARow} failures in a row`;
   };
 
-  for (const title of titles.values()) {
+  const queue = [...titles.values()];
+  for (const title of queue) {
     if (counts.stopped) break;
     let trailer;
     try {
@@ -165,6 +167,10 @@ export async function runPrefetch({
       } else if (RATE_LIMITED.test(err.message)) {
         counts.failed++;
         counts.stopped = 'YouTube rate limit';
+      } else if (await noteIfBlocked(videoId, err)) {
+        counts.blocked++;
+        failuresInARow = 0;
+        queue.push(title); // its next trailer is offered from now on
       } else if (GONE.test(err.message)) {
         counts.noSubtitles++;
         failuresInARow = 0;
@@ -177,7 +183,7 @@ export async function runPrefetch({
 
   const line =
     `prefetch: ${counts.titles} titles on the lists: subtitles fetched for ${counts.fetched}, ${counts.ready} had them already, ` +
-    `${counts.noSubtitles} without usable subtitles, ${counts.noTrailer} without a trailer to subtitle, ${counts.failed} failed`;
+    `${counts.noSubtitles} without usable subtitles, ${counts.blocked} not available to this server, ${counts.noTrailer} without a trailer to subtitle, ${counts.failed} failed`;
   if (counts.stopped) log.warn(`${line}. Stopped early: ${counts.stopped}; the rest is tried in the next round`);
   else log.info(line);
   return counts;

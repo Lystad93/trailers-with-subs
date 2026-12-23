@@ -372,3 +372,18 @@ test('files from before 2.0 are cleared at start-up', { skip: !hasFfmpeg }, asyn
   await media.initMedia();
   assert.equal(fs.existsSync(old), false);
 });
+
+test('a video that turns out to be blocked in this country sends the player to another trailer', async () => {
+  const geo = async () => {
+    throw new Error('yt-dlp exited 1: This video is available in Canada, United States.');
+  };
+  const profileStr = 'sub.1080.h264.soft.a';
+  const srv = http.createServer((req, res) =>
+    media.handlePlay(req, res, 'geoBlocked1', profileStr, parseProfile(profileStr), { getInfo: geo, alternative: async () => '../../other/p/s.mkv' })
+  );
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const res = await fetch(`http://127.0.0.1:${srv.address().port}/play/geoBlocked1/p/s.mkv`, { redirect: 'manual' });
+  srv.close();
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), '../../other/p/s.mkv');
+});

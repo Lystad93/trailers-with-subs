@@ -46,6 +46,14 @@ globalThis.fetch = async (url, opts) => {
     routes[`/3/find/tt0000${id}`] = { movie_results: [{ id }] };
     routes[`/3/movie/${id}`] = { title: `Animated ${id}`, original_language: 'en', genres: [{ id: 16 }], videos: { results } };
   }
+  routes['/3/find/tt0000503'] = { movie_results: [{ id: 503 }] };
+  routes['/3/movie/503'] = {
+    title: 'The Cycle', original_language: 'en', genres: [{ id: 27 }],
+    videos: { results: [
+      { key: 'GEOblocked1', site: 'YouTube', type: 'Trailer', iso_639_1: 'en', name: 'Official Trailer', official: true },
+      { key: 'worksHere01', site: 'YouTube', type: 'Teaser', iso_639_1: 'en', name: 'Teaser' },
+    ] },
+  };
   if (u.pathname === '/3/find/tt8888888') {
     await new Promise((r) => setTimeout(r, 700)); // TMDB busy with a catalog warm-up
     return { ok: true, status: 200, json: async () => ({ movie_results: [{ id: 438631 }] }) };
@@ -99,7 +107,7 @@ test('stream response is what AIOMetadata expects, and links play', async () => 
   // A Norwegian trailer needs nothing added: the player fetches it from YouTube itself.
   assert.equal(parsed[0].ytId, 'NOduneNO001');
   assert.equal(parsed[0].url, undefined);
-  assert.equal(parsed[1].title, '🇬🇧 Engelsk · norsk tekst — Official Main Trailer');
+  assert.equal(parsed[1].title, '🇬🇧 Engelsk · norsk tekst hvis mulig — Official Main Trailer');
   assert.match(parsed[1].url, /\/play\/n9xhJrPXop4\/sub\.1080\.h264\.soft\.a\/[\w-]{16}\.mkv$/);
   assert.ok(tmdbCalls.every((u) => u.searchParams.get('api_key') === 'server-key'));
 
@@ -154,9 +162,34 @@ test('a trailer known to have no captions is not said to have Norwegian text', a
   const { buildStreams } = await import('../src/server.js');
   const { decodeConfig } = await import('../src/config.js');
   const titles = async () => (await buildStreams('movie', 'tt1160419', decodeConfig(''), base)).map((s) => s.title);
-  assert.equal((await titles())[1], '🇬🇧 Engelsk · norsk tekst — Official Main Trailer');
+  assert.equal((await titles())[1], '🇬🇧 Engelsk · norsk tekst hvis mulig — Official Main Trailer');
   await noteNoSubs('n9xhJrPXop4', true, true);
   assert.equal((await titles())[1], '🇬🇧 Engelsk · uten tekst — Official Main Trailer');
+  // Once the subtitles are fetched they are promised, also in an answer that was kept.
+  const listed = async () => (await (await fetch(`${base}/stream/movie/tt1160419.json`)).json()).streams[1];
+  assert.match((await listed()).title, /uten tekst/);
+  fs.mkdirSync(path.join(tmp, 'subs'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'subs', 'n9xhJrPXop4.a.srt'), 'tekst');
+  assert.equal((await listed()).title, '🇬🇧 Engelsk · norsk tekst — Official Main Trailer');
+  assert.equal((await listed()).name, '🇳🇴 Tekstet');
+});
+
+test('a trailer blocked in this country is replaced by the next one, also behind an old link', async () => {
+  const { noteIfBlocked } = await import('../src/blocked.js');
+  const list = async () => (await (await fetch(`${base}/stream/movie/tt0000503.json`)).json()).streams;
+  const before = await list();
+  assert.deepEqual(before.map((s) => /play\/([^/]+)/.exec(s.url)[1]), ['GEOblocked1', 'worksHere01']);
+  assert.equal(await noteIfBlocked('GEOblocked1', new Error('Sign in to confirm you’re not a bot')), false);
+  assert.equal(await noteIfBlocked('GEOblocked1', new Error('yt-dlp exited 1: This video is available in Canada, United States. You might want to use a VPN')), true);
+  assert.deepEqual((await list()).map((s) => /play\/([^/]+)/.exec(s.url)[1]), ['worksHere01']);
+
+  const old = await fetch(before[0].url, { redirect: 'manual' });
+  assert.equal(old.status, 302);
+  assert.equal(new URL(old.headers.get('location'), before[0].url).href, before[1].url.split('?')[0]);
+
+  // With every trailer blocked there is nowhere to go.
+  await noteIfBlocked('worksHere01', new Error('Private video'));
+  assert.equal((await fetch(before[0].url, { redirect: 'manual' })).status, 502);
 });
 
 test('only links get an expiry, not YouTube ids', () => {

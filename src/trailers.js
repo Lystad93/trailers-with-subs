@@ -3,6 +3,8 @@ import { searchYoutube, SearchSkipped, YT_ID } from './youtube.js';
 import { log, logThrottled } from './env.js';
 import { findChannelTrailers, indexReady, normalizeTitle } from './channels.js';
 import { findShorts } from './shorts.js';
+import { isBlocked } from './blocked.js';
+import { noSubs } from './nosubs.js';
 
 export { normalizeTitle };
 
@@ -92,7 +94,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const data = await getTitleData(target.tmdbType, target.tmdbId, key, fetchImpl);
   if (!data) return [];
 
-  const ranked = rankVideos(data.videos);
+  const ranked = rankVideos((data.videos || []).filter((v) => !isBlocked(v?.key)));
   const isNo = (v) => NO_LANGS.has(v.iso_639_1);
   const noVideos = config.no ? ranked.filter(isNo).slice(0, config.maxNo) : [];
   const norwegianFilm = NO_LANGS.has(data.originalLanguage);
@@ -104,6 +106,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   if (config.no && config.kino) {
     // Norwegian distributors' own uploads come first: Norwegian text is already in the picture.
     for (const v of channelTrailers(data, { preferDubbed: family, nordic: config.nordic })) {
+      if (isBlocked(v.id)) continue;
       const name = `${v.title} (${v.channel})`;
       if (v.lang && v.lang !== 'no') {
         const n = NORDIC[v.lang];
@@ -157,7 +160,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     if (results === null) partial = true;
     if (results === null) log.debug(`YouTube search for ${id} is still running; it will be cached for next time`);
     for (const r of results || []) {
-      if (!no.some((n) => n.videoId === r.id)) no.push({ videoId: r.id, mode: 'no', lang: 'no', label: noLabel(r.title, data), name: r.title });
+      if (!isBlocked(r.id) && !no.some((n) => n.videoId === r.id)) no.push({ videoId: r.id, mode: 'no', lang: 'no', label: noLabel(r.title, data), name: r.title });
     }
   }
 
@@ -184,8 +187,28 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const out = [...(config.first === 'sub' ? [...sub, ...nordic] : [...nordic, ...sub]), ...last];
   // The dub search was skipped or is still running: worth asking again soon.
   if (partial) out.partial = true;
+  for (const t of out) {
+    if (titleOf.size >= 20000) titleOf.delete(titleOf.keys().next().value);
+    titleOf.set(t.videoId, { type, id, config });
+  }
   out.film = `${data.title}${data.year ? ` (${data.year})` : ''}`;
   return out;
 }
 
 const SKIPPED = Symbol('search skipped');
+
+const titleOf = new Map(); // video id → the title it was last offered for
+
+/**
+ * Another trailer of the title this video was offered for: { trailer, config }, or null. For a
+ * link that turns out to be blocked, since players keep the old list for up to a day.
+ */
+export async function findAlternative(videoId, mode, options) {
+  const title = titleOf.get(videoId);
+  if (!title) return null;
+  const { type, id, config } = title;
+  const others = (await findTrailers(type, id, { ...config, search: 'off' }, options)).filter((t) => t.videoId !== videoId);
+  const worth = (t) => (t.mode === mode ? 2 : 0) + (t.mode === 'sub' && noSubs(t.videoId, config.auto) ? 0 : 1);
+  const [trailer] = others.sort((a, b) => worth(b) - worth(a));
+  return trailer ? { trailer, config } : null;
+}

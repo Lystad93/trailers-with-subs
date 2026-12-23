@@ -147,7 +147,9 @@ async function geminiWith(model, texts, body, fetchImpl, timeoutMs) {
     }
     if (attempt === 2) {
       const why = candidate?.finishReason && candidate.finishReason !== 'STOP' ? ` (finish reason ${candidate.finishReason})` : '';
-      throw new TranslateError(`Gemini did not return ${texts.length} translated lines${why}`);
+      const failure = new TranslateError(`Gemini did not return ${texts.length} translated lines${why}`);
+      failure.badReply = true;
+      throw failure;
     }
   }
   return null;
@@ -180,10 +182,12 @@ async function gemini(texts, fetchImpl, context, { patient = false, models: used
     },
   };
   let lastError;
+  const confused = new Set(); // models that cannot get these lines right; another one may
   let patience = patient ? 1 : 0;
   // Two rounds: "overloaded" is often over a few seconds later.
   for (let round = 1; round <= 2; round++) {
-    const models = geminiModels();
+    const models = geminiModels().filter((m) => !confused.has(m));
+    if (!models.length) break;
     for (let i = 0; i < models.length; i++) {
       const model = models[i];
       try {
@@ -191,7 +195,7 @@ async function gemini(texts, fetchImpl, context, { patient = false, models: used
         used?.add(model);
         return translated;
       } catch (err) {
-        if (!moveOn(err)) throw err;
+        if (!moveOn(err) && !err.badReply) throw err;
         // Nobody is waiting: give the best model a second chance before a lesser one takes over.
         if (err.status >= 500 && model === env.geminiModel && patience-- > 0) {
           log.info(`Gemini (${model}): ${err.message}; asking it once more`);
@@ -202,7 +206,8 @@ async function gemini(texts, fetchImpl, context, { patient = false, models: used
         lastError = err;
         // Slow or unknown models are left alone for hours, overloaded ones for a few minutes.
         const rest = err.timedOut || err.status === 404 ? 6 * 60 * 60 * 1000 : 3 * 60 * 1000;
-        resting.set(model, Date.now() + rest);
+        if (err.badReply) confused.add(model);
+        else resting.set(model, Date.now() + rest);
         const next = models[i + 1] || (round === 1 ? 'one more round' : null);
         log.warn(`Gemini (${model}): ${err.message}${next ? `; trying ${next}` : ''}`);
       }
