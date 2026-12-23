@@ -171,12 +171,52 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `YTDLP_ARGS` | – | Extra yt-dlp arguments, e.g. `--extractor-args youtube:player_client=…` |
 | `YTDLP_AUTO_UPDATE` | `1` | Update yt-dlp each time the container starts |
 | `MAX_DURATION` | `600` | Refuse videos longer than this many seconds |
-| `STREAM_BUDGET_MS` | `3000` | The longest a trailer lookup takes (AIOMetadata waits 5 s). The YouTube search and the Shorts check stop waiting just before it; a title TMDB has not answered for by then gets "try again shortly" (HTTP 503). Either way the lookup finishes in the background and the next request is answered from the cache |
+| `STREAM_BUDGET_MS` | `3000` | The longest a trailer lookup takes (AIOMetadata waits 6 s on a title's page, `TRAILER_ADDON_TIMEOUT_MS`). The YouTube search and the Shorts check stop waiting just before it; a title TMDB has not answered for by then gets "try again shortly" (HTTP 503). Either way the lookup finishes in the background and the next request is answered from the cache |
+| `PARTIAL_RECHECK_SECONDS` | `900` | How soon AIOMetadata asks again about a title whose lookup was not complete (at least 60), see [How long AIOMetadata keeps an answer](#how-long-aiometadata-keeps-an-answer) |
+| `PREFETCH_LISTS` | – | MDBList lists, comma separated, whose titles get their subtitles ahead of time, see [Subtitles ahead of time](#subtitles-ahead-of-time) |
+| `PREFETCH_MANIFEST` | – | The manifest URL you gave AIOMetadata, so the same trailers are prepared. Only needed when you changed the settings, or when your TMDB key is in that URL |
+| `PREFETCH_HOURS` | `6` | Hours between the rounds. The first starts two minutes after start-up |
+| `PREFETCH_MAX` / `PREFETCH_GAP_SECONDS` | `60` / `15` | Most trailers asked about per round, and the pause between them |
 | `SEARCH_BUDGET_MS` | `2500` | How long a trailer lookup waits for the YouTube search, within `STREAM_BUDGET_MS` |
 | `SEARCH_QUEUE_MAX` | `5` | YouTube searches allowed to wait in line; more are skipped and retried later |
 | `SEARCH_REGION` / `SEARCH_LANG` | `NO` / `no` | The dub search asks YouTube as from Norway, in Norwegian, so Norwegian uploads rank higher. Empty = YouTube's default (the server's country, English) |
 | `TMDB_RPS` / `TMDB_CONCURRENCY` | `20` / `6` | TMDB request rate and parallelism. TMDB allows ~50/s per IP, shared with AIOMetadata |
 | `SECRET` | random, kept in the cache dir | Signs play links so the server can't be used to fetch any YouTube video |
+
+## Subtitles ahead of time
+
+Subtitles are normally fetched and translated when someone presses play. For the titles on lists you
+choose, the addon can do it beforehand, so the first play has them:
+
+```bash
+PREFETCH_LISTS=https://mdblist.com/lists/<user>/<list>
+```
+
+The list must be public; no MDBList key is needed. Every `PREFETCH_HOURS` the addon reads it and gives
+each title's first English (or original-language) trailer its Norwegian subtitles. The video itself is
+not downloaded. Trailers that already have subtitles are skipped, and ones without any captions are
+left alone for three days. Only these lists start this: AIOMetadata's nightly catalog warm-up asks
+about every title, and must not cause thousands of translations.
+
+Each trailer costs a few requests to YouTube and one translation. The addon asks about one at a time and
+ends the round when YouTube answers with a bot check or a rate limit, or when three in a row fail. The
+log has one `prefetch:` line per round, and `/health` shows the last one. To turn it off, empty
+`PREFETCH_LISTS` and restart.
+
+## How long AIOMetadata keeps an answer
+
+| Situation | What AIOMetadata does |
+|---|---|
+| Catalog page | Waits 1.5 s in all (`TRAILER_ADDON_CATALOG_WAIT_MS`). Titles not answered by then show TMDB's trailer that time. Leave it at the default |
+| Title page | Waits up to 6 s (`TRAILER_ADDON_TIMEOUT_MS`) |
+| Trailers, or an empty list | Kept for 24 hours (`TRAILER_ADDON_TTL`, `TRAILER_ADDON_EMPTY_TTL`) |
+| A link with `expire=<unix time>` | The answer is dropped 5 minutes before that time, after 60 s at the earliest |
+| An error, such as 503 | Not kept: it asks again next time |
+
+A lookup is incomplete when the YouTube search, the Shorts check or the channel lists were not ready in
+time. Its links then get an `expire=` time, so AIOMetadata asks again after `PARTIAL_RECHECK_SECONDS`, and
+an incomplete lookup that found nothing is answered with 503. An incomplete answer with only YouTube ids
+has no link to carry the time and is kept for the full 24 hours.
 
 ## Troubleshooting
 
