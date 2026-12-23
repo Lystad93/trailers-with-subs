@@ -149,6 +149,16 @@ test('an incomplete answer without trailers is an error, not "no trailers" for a
   assert.equal(res.headers.get('retry-after'), '900');
 });
 
+test('a trailer known to have no captions is not said to have Norwegian text', async () => {
+  const { noteNoSubs } = await import('../src/nosubs.js');
+  const { buildStreams } = await import('../src/server.js');
+  const { decodeConfig } = await import('../src/config.js');
+  const titles = async () => (await buildStreams('movie', 'tt1160419', decodeConfig(''), base)).map((s) => s.title);
+  assert.equal((await titles())[1], '🇬🇧 Engelsk · norsk tekst — Official Main Trailer');
+  await noteNoSubs('n9xhJrPXop4', true, true);
+  assert.equal((await titles())[1], '🇬🇧 Engelsk · uten tekst — Official Main Trailer');
+});
+
 test('only links get an expiry, not YouTube ids', () => {
   assert.deepEqual(withExpiry([{ ytId: 'NOduneNO001' }, { url: 'http://a/b.mkv' }], 60, 1000000), [
     { ytId: 'NOduneNO001' },

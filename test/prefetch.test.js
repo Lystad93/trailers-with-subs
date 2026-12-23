@@ -9,15 +9,17 @@ process.env.CACHE_DIR = tmp;
 process.env.LOG_LEVEL = 'error';
 
 const { listJsonUrl, titlesOf, settingsFrom, runPrefetch } = await import('../src/prefetch.js');
+const { loadNoSubs, noteNoSubs, noSubs } = await import('../src/nosubs.js');
 const { encodeConfig, decodeConfig } = await import('../src/config.js');
 
 const LIST = 'https://mdblist.com/lists/someone/some-list';
 const entry = (n, more = {}) => ({ id: n, title: `Film ${n}`, imdb_id: `tt000000${n}`, mediatype: 'movie', release_year: 2026, ...more });
 const videoOf = (n) => `video00000${n}`;
 
-test.beforeEach(() => {
+test.beforeEach(async () => {
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(path.join(tmp, 'subs'), { recursive: true });
+  await loadNoSubs();
 });
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -46,6 +48,7 @@ async function round(n, answer, options = {}) {
       asked.push(videoId);
       assert.equal(info.id, videoId);
       const result = await answer(videoId);
+      if (result.none) await noteNoSubs(videoId, auto, true); // as norwegianSubtitles does
       if (result.srt) fs.writeFileSync(path.join(tmp, 'subs', `${videoId}.${auto ? 'a' : 'm'}.srt`), result.srt);
       return result;
     },
@@ -94,6 +97,8 @@ test('the first trailer that needs subtitles gets them, once', async () => {
 test('a trailer without subtitles is not asked about again in the next round', async () => {
   const none = () => ({ srt: null, transient: false, none: true });
   assert.equal((await round(2, none)).asked.length, 2);
+  await loadNoSubs(); // a restart
+  assert.equal(noSubs(videoOf(1), true).none, true);
   const again = await round(2, none);
   assert.equal(again.asked.length, 0);
   assert.equal(again.counts.noSubtitles, 2);

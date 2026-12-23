@@ -1,18 +1,15 @@
 // Fetches and translates subtitles ahead of time for the titles on chosen MDBList lists, so the
 // first play has them. AIOMetadata asks about every catalog title, and its warm-up looks just like
 // a person opening a title, so stream requests never start this: only the lists do.
-import fsp from 'node:fs/promises';
-import path from 'node:path';
 import { env, log } from './env.js';
 import { decodeConfig } from './config.js';
 import { findTrailers } from './trailers.js';
 import { getInfo, BOT_CHECK, botCheckHint } from './youtube.js';
 import { norwegianSubtitles, readSubCache } from './media.js';
+import { noSubs, noteNoSubs } from './nosubs.js';
 
 const HOUR = 60 * 60 * 1000;
 const FIRST_RUN_MS = 2 * 60 * 1000; // lets the channel lists load first
-const NO_SUBS_MS = 72 * HOUR; // a new trailer may get captions later
-const FAILED_MS = 24 * HOUR;
 const MAX_FAILURES_IN_A_ROW = 3;
 const GONE = /Video unavailable|Private video|has been removed|no longer available|not available in your country|confirm your age/i;
 const RATE_LIMITED = /HTTP Error 429|Too Many Requests/i;
@@ -69,28 +66,6 @@ async function fetchList(input, fetchImpl) {
   return titlesOf(body);
 }
 
-// Trailers that gave no subtitles, and when to try them again. Kept on disk, so neither the next
-// round nor a restart asks YouTube about them again.
-const missesFile = () => path.join(env.cacheDir, 'prefetch.json');
-
-async function readMisses() {
-  try {
-    const now = Date.now();
-    return new Map(Object.entries(JSON.parse(await fsp.readFile(missesFile(), 'utf8'))).filter(([, until]) => until > now));
-  } catch {
-    return new Map();
-  }
-}
-
-async function writeMisses(misses) {
-  try {
-    await fsp.writeFile(`${missesFile()}.tmp`, JSON.stringify(Object.fromEntries(misses)));
-    await fsp.rename(`${missesFile()}.tmp`, missesFile());
-  } catch (err) {
-    log.warn(`prefetch: could not save its notes: ${err.message}`);
-  }
-}
-
 /**
  * One round over the lists. Each title's first trailer that needs subtitles gets them, one at a
  * time. Stops early when YouTube blocks the server or several trailers in a row fail.
@@ -116,7 +91,6 @@ export async function runPrefetch({
   }
   counts.titles = titles.size;
 
-  const misses = await readMisses();
   const handled = new Set();
   let asked = 0;
   let failuresInARow = 0;
@@ -149,7 +123,7 @@ export async function runPrefetch({
       counts.ready++;
       continue;
     }
-    if (misses.has(videoId)) {
+    if (noSubs(videoId, config.auto)) {
       counts.noSubtitles++;
       continue;
     }
@@ -167,9 +141,7 @@ export async function runPrefetch({
       } else if (result.none) {
         counts.noSubtitles++;
         failuresInARow = 0;
-        misses.set(videoId, Date.now() + NO_SUBS_MS);
       } else {
-        if (!result.transient) misses.set(videoId, Date.now() + FAILED_MS);
         fail(`${title.title} [${videoId}]`, 'no subtitles this time');
       }
     } catch (err) {
@@ -183,13 +155,12 @@ export async function runPrefetch({
       } else if (GONE.test(err.message)) {
         counts.noSubtitles++;
         failuresInARow = 0;
-        misses.set(videoId, Date.now() + NO_SUBS_MS);
+        await noteNoSubs(videoId, config.auto, true);
       } else {
         fail(`${title.title} [${videoId}]`, err.message);
       }
     }
   }
-  await writeMisses(misses);
 
   const line =
     `prefetch: ${counts.titles} titles on the lists: subtitles fetched for ${counts.fetched}, ${counts.ready} had them already, ` +

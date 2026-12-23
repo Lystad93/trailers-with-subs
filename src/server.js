@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { env, log, logThrottled } from './env.js';
 import { decodeConfig, encodeConfig, makeProfile, parseProfile, DEFAULTS } from './config.js';
 import { findTrailers } from './trailers.js';
-import { initMedia, sign, handlePlay } from './media.js';
+import { initMedia, markUnsubtitled, sign, handlePlay } from './media.js';
+import { noSubs } from './nosubs.js';
 import { Memo } from './memo.js';
 import { YT_ID } from './youtube.js';
 import { startPrefetch, prefetchStatus } from './prefetch.js';
@@ -62,7 +63,9 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
   const streams = [];
   if (trailers.partial) streams.partial = true;
   for (const t of trailers) {
-    const title = `${t.label} — ${t.name}`;
+    // Whether a video has captions is only known once it has been asked for.
+    const without = t.mode === 'sub' && noSubs(t.videoId, config.auto)?.none;
+    const title = `${without ? t.label.replace('norsk tekst', 'uten tekst') : t.label} — ${t.name}`;
     const flag = FLAG[t.lang] || '🇳🇴';
     if (t.mode === 'no' && config.ytno) {
       // Nothing is added to a Norwegian trailer, so the player can fetch it from YouTube itself.
@@ -72,7 +75,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
     const profile = makeProfile(t.mode, config);
     const url = `${origin}/play/${t.videoId}/${profile}/${sign(t.videoId, profile)}.mkv`;
     streams.push({
-      name: t.mode === 'no' ? `${flag} Trailer` : '🇳🇴 Tekstet',
+      name: t.mode === 'no' ? `${flag} Trailer` : without ? 'Trailer' : '🇳🇴 Tekstet',
       title,
       url,
       behaviorHints: { bingeGroup: `trailers-${t.mode}`, notWebReady: true },
@@ -203,6 +206,7 @@ export function createServer() {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await initMedia();
   await startChannelIndex();
+  markUnsubtitled().catch((err) => log.warn(`looking for trailers without subtitles: ${err.message}`));
   startPrefetch();
   createServer().listen(env.port, () => {
     log.info(`Norske trailere v${pkg.version} listening on :${env.port}`);

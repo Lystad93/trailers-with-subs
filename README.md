@@ -228,7 +228,13 @@ has no link to carry the time and is kept for the full 24 hours.
   track, an ordinary request, and translates it itself. Without one it retries, and if YouTube still
   refuses, plays the trailer without subtitles and tries again 10 minutes later.
 - **No subtitles on a trailer.** The video has no captions at all (music-only trailers), or you have turned off
-  auto-generated subtitles. The trailer still plays. The logs say which track was used.
+  auto-generated subtitles. The trailer still plays. The logs say which track was used. Once the addon knows a
+  video has no captions, its name says *uten tekst*, but AIOMetadata shows the old name for up to 24 hours.
+- **Subtitles are still missing on a later play, and you use Cloudflare.** Cloudflare caches `.mkv` files.
+  Before 2.4.1 it could keep a trailer without subtitles for a day. After updating, purge the cache once
+  (Cloudflare → Caching → Configuration → *Purge Everything*).
+- **No subtitles in the small previews in the AIOStreams app.** The app hides them there. They show when the
+  trailer is opened in the player.
 - **A trailer is slow to start, or doesn't start.** Build one by hand and read what it says. It
   prints each step, how long it took and what failed:
   ```bash

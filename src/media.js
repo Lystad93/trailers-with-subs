@@ -7,6 +7,7 @@ import { PassThrough } from 'node:stream';
 import { env, log } from './env.js';
 import { getInfo, forgetInfo, pickFormats, subtitlePlan, runYtdlp, baseArgs, BOT_CHECK, botCheckHint } from './youtube.js';
 import { noteShort } from './shorts.js';
+import { loadNoSubs, noteNoSubs, forgetNoSubs, NO_CAPTIONS_MS } from './nosubs.js';
 import { translateCues, translatorName } from './translate.js';
 import { vttToSrt, parseVtt, cleanCues, cuesToSrt } from './subtitles.js';
 
@@ -28,6 +29,7 @@ export async function initMedia() {
       await fsp.rm(path.join(env.cacheDir, name.replace(/\.mp4$/, '.retry-subs')), { force: true });
     }
   }
+  await loadNoSubs();
   if (!secret) {
     const file = path.join(env.cacheDir, '.secret');
     try {
@@ -40,6 +42,24 @@ export async function initMedia() {
       await fsp.writeFile(file, secret, { mode: 0o600 });
     }
   }
+}
+
+// Trailers built before 2.4.1 without subtitles were not always marked, and then stayed without for
+// good. Marks them once, so they are built again when played.
+export async function markUnsubtitled() {
+  const done = path.join(env.cacheDir, '.unsubtitled-marked');
+  if (fs.existsSync(done)) return;
+  let marked = 0;
+  for (const name of await fsp.readdir(env.cacheDir)) {
+    const key = name.replace(/\.mkv$/, '');
+    if (key === name || !/_sub-\d+-\w+-soft-[am]$/.test(key) || fs.existsSync(retryMarker(key))) continue;
+    const types = await trackTypes(finalPath(key)).catch(() => null);
+    if (!types || types.includes('subtitle')) continue;
+    await fsp.writeFile(retryMarker(key), '0');
+    marked++;
+  }
+  await fsp.writeFile(done, '');
+  if (marked) log.info(`${marked} finished trailers have no subtitles; they are built again the next time they are played`);
 }
 
 export function sign(videoId, profile) {
@@ -73,20 +93,21 @@ function release() {
 
 export const cacheKey = (videoId, profile) => `${videoId}_${profile.replace(/[^A-Za-z0-9]+/g, '-')}`;
 export const finalPath = (key) => path.join(env.cacheDir, `${key}.mkv`);
-// Marks a trailer built without subtitles because they were not there in time.
+// Marks a trailer built without subtitles: when, and how long until it is worth trying again.
 const retryMarker = (key) => path.join(env.cacheDir, `${key}.retry-subs`);
 const SUBS_RETRY_MS = 10 * 60 * 1000;
 
 // Rebuild as soon as the subtitles have arrived in the cache, else try again after a while.
 async function needsRebuild(key, videoId, profile) {
   let since;
+  let retryMs;
   try {
-    since = Number(await fsp.readFile(retryMarker(key), 'utf8'));
+    [since, retryMs = SUBS_RETRY_MS] = (await fsp.readFile(retryMarker(key), 'utf8')).split(' ').map(Number);
   } catch {
     return false;
   }
   if (profile.mode === 'sub' && (await readSubCache(videoId, profile.auto))) return true;
-  return Date.now() - since > SUBS_RETRY_MS;
+  return Date.now() - since > retryMs;
 }
 
 export function getJob(key) {
@@ -136,7 +157,7 @@ export function startJob(videoId, profileStr, profile, deps = {}) {
           job.notify();
         },
       });
-      const { outPath: out, retrySubs } = await build(workDir).catch(async (err) => {
+      const { outPath: out, retrySubs, retryMs } = await build(workDir).catch(async (err) => {
         // YouTube's download links sometimes refuse (403) though they are fresh. New links
         // usually work, as long as no viewer has been given part of the first attempt.
         if (!/HTTP Error 403/.test(err.message) || job.partPath) throw err;
@@ -148,9 +169,10 @@ export function startJob(videoId, profileStr, profile, deps = {}) {
       });
       job.encodeFinished = true;
       job.notify();
+      // Marked before the file is in place: an unmarked file may be cached on the way to the player.
+      if (retrySubs) await fsp.writeFile(retryMarker(key), `${Date.now()} ${retryMs}`);
       await fsp.rename(out, finalPath(key));
-      if (retrySubs) await fsp.writeFile(retryMarker(key), String(Date.now()));
-      else await fsp.rm(retryMarker(key), { force: true });
+      if (!retrySubs) await fsp.rm(retryMarker(key), { force: true });
       log.info(`ready: ${key}${retrySubs ? ' (without subtitles for now; rebuilt on a later play)' : ''}`);
       return finalPath(key);
     } catch (err) {
@@ -229,6 +251,17 @@ function streamTypes(file) {
   });
 }
 
+// The kinds of track a finished file lists (reads only its header).
+function trackTypes(file) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(env.ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.on('error', reject);
+    p.on('close', (code) => (code === 0 ? resolve(out.split(/[\s,]+/).filter(Boolean)) : reject(new Error(`ffprobe exited ${code}`))));
+  });
+}
+
 // Spawns yt-dlp writing one format to stdout, using the info already fetched.
 function defaultOpenSource(infoPath, formatId) {
   return spawn(env.ytdlp, [...baseArgs(), '--quiet', '--load-info-json', infoPath, '-f', formatId, '-o', '-'], {
@@ -301,7 +334,7 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
 
   let srt = null;
   let subsNote = '';
-  let retrySubs = false;
+  let retryMs = SUBS_RETRY_MS;
   if (withSubs) {
     // Subtitles get a limited head start. Past it the trailer starts without them and they are
     // finished in the background, so the next play has them.
@@ -312,11 +345,10 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
       srt = result.srt;
       subsNote = `subtitles ${secs(Date.now() - tInfo)} (${result.how})`;
     } else if (result) {
-      retrySubs = result.transient;
+      if (!result.transient) retryMs = NO_CAPTIONS_MS;
       subsNote = `no subtitles${result.transient ? ' this time' : ''}`;
       log.warn(`${videoId}: no Norwegian subtitles${result.transient ? ' this time (a temporary failure)' : ' found'}, playing without`);
     } else {
-      retrySubs = true;
       subsNote = `subtitles not ready after ${secs(budget)}`;
       log.warn(`${videoId}: subtitles not ready after ${secs(budget)}; starting without, they are finished in the background for the next play`);
     }
@@ -408,7 +440,7 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
 
   const timing = [`info ${secs(tInfo - t0)}`, subsNote, `first data after ${secs((tFirst || Date.now()) - t0)}`, `finished after ${secs(Date.now() - t0)}`].filter(Boolean);
   log.info(`${videoId}: ${timing.join(', ')}`);
-  return { outPath: partPath, retrySubs: withSubs && !srt && retrySubs };
+  return { outPath: partPath, retrySubs: withSubs && !srt, retryMs };
   }
 }
 
@@ -443,6 +475,11 @@ export function norwegianSubtitles(videoId, info, auto, deps = {}) {
       .catch((err) => {
         log.warn(`${videoId}: subtitles failed: ${err.message}`);
         return { srt: null, transient: true };
+      })
+      .then(async (result) => {
+        if (result.srt) await forgetNoSubs(videoId, auto);
+        else if (!result.transient) await noteNoSubs(videoId, auto, Boolean(result.none));
+        return result;
       })
       .finally(() => subTasks.delete(key));
     subTasks.set(key, task);
@@ -559,7 +596,10 @@ export async function serveFile(req, res, file) {
   const now = new Date();
   fsp.utimes(file, now, st.mtime).catch(() => {}); // remember it was used, for the cache limit
   const range = req.headers.range ? parseRange(req.headers.range, st.size) : null;
-  const headers = { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=86400' };
+  // A trailer still without subtitles is replaced at the same address once they arrive. Cloudflare
+  // caches .mkv files, and would go on handing out the one without for a day.
+  const waiting = fs.existsSync(file.replace(/\.mkv$/, '.retry-subs'));
+  const headers = { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Cache-Control': waiting ? 'no-store' : 'public, max-age=86400' };
   if (range === 'invalid') {
     res.writeHead(416, { ...headers, 'Content-Range': `bytes */${st.size}` });
     return res.end();

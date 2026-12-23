@@ -18,6 +18,7 @@ process.env.SECRET = 'test-secret';
 
 const media = await import('../src/media.js');
 const { parseProfile } = await import('../src/config.js');
+const { noSubs } = await import('../src/nosubs.js');
 
 const VIDEO = path.join(tmp, 'video.mp4');
 const AUDIO = path.join(tmp, 'audio.m4a');
@@ -289,14 +290,46 @@ test('when YouTube keeps refusing subtitles, the trailer plays without and is re
   assert.equal(fs.existsSync(marker), false);
 });
 
-test('a subtitle problem that is not temporary is final', { skip: !hasFfmpeg }, async () => {
-  const { file, marker } = await play('uuuuuuuuuuu', 'sub.720.h264.soft.a', {
+test('a subtitle problem that is not temporary is left alone for days, unless subtitles turn up', { skip: !hasFfmpeg }, async () => {
+  const profile = 'sub.720.h264.soft.a';
+  let asked = 0;
+  const { res, file, marker } = await play('uuuuuuuuuuu', profile, {
     fetchSubtitle: async () => {
+      asked++;
       throw new Error('yt-dlp exited 1: ERROR: no such subtitle');
     },
   });
   assert.deepEqual(types(file), ['video', 'audio']);
-  assert.equal(fs.existsSync(marker), false);
+  assert.notEqual(res.headers['cache-control'], 'public, max-age=86400', 'not cached between the server and the player');
+  assert.ok(noSubs('uuuuuuuuuuu', true));
+
+  const before = asked;
+  fs.writeFileSync(marker, fs.readFileSync(marker, 'utf8').replace(/^\d+/, String(Date.now() - 24 * 3600 * 1000)));
+  assert.equal((await play('uuuuuuuuuuu', profile)).res.headers['cache-control'], 'no-store');
+  assert.equal(asked, before);
+  assert.deepEqual(types(file), ['video', 'audio']);
+
+  // The prefetch, or another profile, got them in the meantime.
+  fs.writeFileSync(path.join(process.env.CACHE_DIR, 'subs', 'uuuuuuuuuuu.a.srt'), '1\n00:00:00,500 --> 00:00:04,500\nHei\n');
+  const after = await play('uuuuuuuuuuu', profile);
+  assert.deepEqual(types(after.file), ['video', 'audio', 'subtitle']);
+  assert.equal(noSubs('uuuuuuuuuuu', true), null);
+  assert.equal((await play('uuuuuuuuuuu', profile)).res.headers['cache-control'], 'public, max-age=86400');
+});
+
+test('finished trailers from before 2.4.1 without subtitles are marked once', { skip: !hasFfmpeg }, async () => {
+  const at = (key) => path.join(process.env.CACHE_DIR, `${key}.mkv`);
+  const marker = (key) => at(key).replace('.mkv', '.retry-subs');
+  const [bare, texted, norwegian] = ['oldwithout1_sub-720-h264-soft-a', 'oldwithsub1_sub-720-h264-soft-a', 'oldnorsk001_no-720-h264'];
+  ff(['-i', VIDEO, '-c', 'copy', at(bare)]);
+  ff(['-i', VIDEO, '-c', 'copy', at(norwegian)]);
+  fs.writeFileSync(path.join(tmp, 's.srt'), '1\n00:00:00,500 --> 00:00:01,500\nHei\n');
+  ff(['-i', VIDEO, '-i', path.join(tmp, 's.srt'), '-c', 'copy', at(texted)]);
+  await media.markUnsubtitled();
+  assert.deepEqual([bare, texted, norwegian].map((k) => fs.existsSync(marker(k))), [true, false, false]);
+  fs.rmSync(marker(bare));
+  await media.markUnsubtitled();
+  assert.equal(fs.existsSync(marker(bare)), false);
 });
 
 test('with a translator, the English track is translated and YouTube translations are not touched', { skip: !hasFfmpeg }, async () => {
