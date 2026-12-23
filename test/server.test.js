@@ -12,9 +12,12 @@ process.env.LOG_LEVEL = 'error';
 process.env.TMDB_API_KEY = 'server-key';
 process.env.SEARCH_BUDGET_MS = '50';
 process.env.STREAM_BUDGET_MS = '400';
+process.env.YTDLP_PATH = '/bin/false'; // YouTube searches fail, which leaves a lookup incomplete
 
-const { createServer } = await import('../src/server.js');
+const { createServer, withExpiry } = await import('../src/server.js');
 const { initMedia } = await import('../src/media.js');
+const { setIndexForTests } = await import('../src/channels.js');
+setIndexForTests({ channels: { UCtest: { name: 'Test', fetchedAt: 1, videos: [{ id: 'unrelated01', title: 'Noe annet | Trailer', duration: 90 }] } } });
 const { encodeConfig } = await import('../src/config.js');
 
 // TMDB stand-in; everything else goes to the real fetch (our own server).
@@ -38,6 +41,11 @@ globalThis.fetch = async (url, opts) => {
       },
     },
   };
+  // Two animated films without a Norwegian trailer, so YouTube is searched: one has an English trailer.
+  for (const [id, results] of [[501, []], [502, [{ key: 'ENanimEN001', site: 'YouTube', type: 'Trailer', iso_639_1: 'en', name: 'Trailer' }]]]) {
+    routes[`/3/find/tt0000${id}`] = { movie_results: [{ id }] };
+    routes[`/3/movie/${id}`] = { title: `Animated ${id}`, original_language: 'en', genres: [{ id: 16 }], videos: { results } };
+  }
   if (u.pathname === '/3/find/tt8888888') {
     await new Promise((r) => setTimeout(r, 700)); // TMDB busy with a catalog warm-up
     return { ok: true, status: 200, json: async () => ({ movie_results: [{ id: 438631 }] }) };
@@ -109,6 +117,43 @@ test('settings in the URL change the result', async () => {
   assert.match(streams[2].url, /no\.2160\.any/);
   // TMDB answers are shared between users, so no second lookup was needed.
   assert.equal(tmdbCalls.filter((u) => u.searchParams.get('api_key') === 'user-key').length, 0);
+});
+
+// The lifetime AIOMetadata gives an answer (lifetimeOf in its trailerProjection.ts).
+function aioLifetime(streams) {
+  let ttl = 86400;
+  for (const s of streams) {
+    const expire = s.url && new URL(s.url).searchParams.get('expire');
+    if (expire) ttl = Math.min(ttl, Math.max(60, Number(expire) - Math.floor(Date.now() / 1000) - 300));
+  }
+  return ttl;
+}
+
+test('an incomplete answer is asked about again soon, and its links still play', async () => {
+  const res = await fetch(`${base}/stream/movie/tt0000502.json`);
+  assert.equal(res.status, 200);
+  const { streams } = await res.json();
+  assert.equal(streams.length, 1);
+  const ttl = aioLifetime(streams);
+  assert.ok(ttl > 890 && ttl <= 900, `kept ${ttl}s`);
+  // 502: the signature is accepted and only the (missing) download fails.
+  assert.equal((await fetch(streams[0].url)).status, 502);
+
+  const complete = await (await fetch(`${base}/stream/movie/tt1160419.json`)).json();
+  assert.equal(aioLifetime(complete.streams), 86400);
+});
+
+test('an incomplete answer without trailers is an error, not "no trailers" for a day', async () => {
+  const res = await fetch(`${base}/stream/movie/tt0000501.json`);
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get('retry-after'), '900');
+});
+
+test('only links get an expiry, not YouTube ids', () => {
+  assert.deepEqual(withExpiry([{ ytId: 'NOduneNO001' }, { url: 'http://a/b.mkv' }], 60, 1000000), [
+    { ytId: 'NOduneNO001' },
+    { url: 'http://a/b.mkv?expire=1360' },
+  ]);
 });
 
 test('unknown titles and bad input give empty lists, not errors', async () => {

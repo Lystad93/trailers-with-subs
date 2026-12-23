@@ -45,6 +45,15 @@ function json(res, status, body, maxAge = 0) {
 
 const streamMemo = new Memo({ max: 20000 });
 const LATE = Symbol('late');
+// AIOMetadata keeps an answer for a day, but drops it 5 minutes before the first `expire=` time
+// among its links. An incomplete answer gets one, so the title is asked about again soon.
+const AIO_EXPIRY_MARGIN_SECONDS = 300;
+
+export function withExpiry(streams, recheckSeconds = env.partialRecheckSeconds, now = Date.now()) {
+  const expire = Math.floor(now / 1000) + recheckSeconds + AIO_EXPIRY_MARGIN_SECONDS;
+  return streams.map((s) => (s.url ? { ...s, url: `${s.url}?expire=${expire}` } : s));
+}
+
 const FLAG = { no: '🇳🇴', da: '🇩🇰', sv: '🇸🇪' };
 
 export async function buildStreams(type, id, config, origin, deps = {}) {
@@ -143,13 +152,13 @@ async function route(req, res) {
     if (!config.tmdb && !env.tmdbKey) return json(res, 200, { streams: [] });
     const origin = baseUrl(req);
     const cacheKey = `${origin}|${encodeConfig(config)}|${type}|${id}`;
-    // AIOMetadata gives up after 5 s. The YouTube search and the Shorts check stop waiting a
+    // AIOMetadata gives up after 6 s. The YouTube search and the Shorts check stop waiting a
     // little before the budget runs out (they finish in the background); if even TMDB has not
     // answered by then, say "try again" at once instead of letting the request time out. The
     // lookup carries on and is cached, so the next request for the title is answered at once.
     const started = Date.now();
     const deadline = started + Math.max(0, env.streamBudgetMs - 300);
-    const work = streamMemo.wrap(cacheKey, (v) => (v.partial ? 10 * 60 * 1000 : (v.length ? 6 : 1) * 60 * 60 * 1000), () => buildStreams(type, id, config, origin, { deadline }));
+    const work = streamMemo.wrap(cacheKey, (v) => (v.partial ? Math.min(600, env.partialRecheckSeconds) * 1000 : (v.length ? 6 : 1) * 60 * 60 * 1000), () => buildStreams(type, id, config, origin, { deadline }));
     let timer;
     const late = new Promise((r) => (timer = setTimeout(() => r(LATE), env.streamBudgetMs)));
     try {
@@ -160,6 +169,12 @@ async function route(req, res) {
         res.setHeader('Retry-After', '30');
         return json(res, 503, { streams: [], error: 'Still looking, try again shortly' });
       }
+      if (streams.partial && !streams.length) {
+        // Nothing found yet is not "no trailers", which AIOMetadata would keep for a day.
+        res.setHeader('Retry-After', String(env.partialRecheckSeconds));
+        return json(res, 503, { streams: [], error: 'The search is not complete, try again later' });
+      }
+      if (streams.partial) return json(res, 200, { streams: withExpiry(streams) }, Math.min(600, env.partialRecheckSeconds));
       return json(res, 200, { streams }, streams.length ? 6 * 3600 : 3600);
     } catch (err) {
       // An error status makes AIOMetadata try again later; an empty list would be kept for a day.

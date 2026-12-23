@@ -53,8 +53,10 @@ export const env = {
   maxDuration: num(process.env.MAX_DURATION, 600),
   subFont: process.env.SUB_FONT || 'DejaVu Sans',
   subFontSize: num(process.env.SUB_FONT_SIZE, 18),
-  // The most a stream request takes; AIOMetadata gives up after 5 s. Slower lookups finish in the background.
+  // The most a stream request takes; AIOMetadata gives up after 6 s. Slower lookups finish in the background.
   streamBudgetMs: num(process.env.STREAM_BUDGET_MS, 3000),
+  // How soon AIOMetadata should ask again about a title whose lookup was not complete.
+  partialRecheckSeconds: Math.max(60, num(process.env.PARTIAL_RECHECK_SECONDS, 900)),
   // How long a stream request may wait for the YouTube search fallback (within STREAM_BUDGET_MS).
   searchBudgetMs: num(process.env.SEARCH_BUDGET_MS, 2500),
   // YouTube searches allowed to wait in line; more are skipped (catalog warm-ups ask about hundreds of titles).
@@ -75,6 +77,8 @@ export const env = {
   channelRefreshHours: Math.max(1, num(process.env.CHANNEL_REFRESH_HOURS, 12)),
   channelDepth: num(process.env.CHANNEL_DEPTH, 1500),
   channelRecent: num(process.env.CHANNEL_RECENT, 60),
+  // MDBList lists whose titles get their subtitles fetched and translated before anyone presses play.
+  // The manifest URL AIOMetadata uses, so the same trailers are prepared as it is given. Empty = default settings.
   logLevel: process.env.LOG_LEVEL || 'info',
   // Translate subtitles ourselves instead of asking YouTube (whose translations are rate limited).
   geminiKey: (process.env.GEMINI_API_KEY || '').trim(),
