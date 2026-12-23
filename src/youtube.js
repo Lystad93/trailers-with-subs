@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { env } from './env.js';
 import { Memo, DiskMemo } from './memo.js';
 import { runYtdlp, runOnMain, noteRouteError, BOT_CHECK, botCheckHint } from './ytdlp.js';
@@ -51,27 +49,11 @@ const BOT_PAUSE_MS = 30 * 60 * 1000;
 const searchMemo = new DiskMemo('searches', { max: 5000 }); // the costliest question to YouTube
 
 // yt-dlp's search has no country setting and ignores gl/hl in a search URL. YouTube takes the
-// country from its PREF cookie, so searches get a cookie file of their own with gl set (copied
-// from YTDLP_COOKIES when there is one; yt-dlp rewrites the file it is given). The language is
-// yt-dlp's own "lang" setting, which also overrides hl in that cookie.
-export async function searchLocaleArgs() {
+// country from its PREF cookie, so searches get that. The language is yt-dlp's own "lang" setting,
+// which also overrides hl in that cookie.
+export function searchLocale() {
   const args = [];
-  if (env.searchRegion) {
-    let lines = ['# Netscape HTTP Cookie File'];
-    if (env.cookies) {
-      try {
-        lines = (await fs.readFile(env.cookies, 'utf8')).split('\n').filter((l) => l && !/\tPREF\t/.test(l));
-      } catch {
-        /* unreadable: the search goes without the account cookies */
-      }
-    }
-    const pref = new URLSearchParams({ gl: env.searchRegion, ...(env.searchLang ? { hl: env.searchLang } : {}) }).toString();
-    lines.push(['.youtube.com', 'TRUE', '/', 'TRUE', '2147483647', 'PREF', pref].join('\t'));
-    const file = path.join(env.cacheDir, 'search-cookies.txt');
-    await fs.mkdir(env.cacheDir, { recursive: true });
-    await fs.writeFile(file, lines.join('\n') + '\n', { mode: 0o600 });
-    args.push('--cookies', file); // the last --cookies wins over YTDLP_COOKIES
-  }
+  const pref = env.searchRegion ? new URLSearchParams({ gl: env.searchRegion, ...(env.searchLang ? { hl: env.searchLang } : {}) }).toString() : undefined;
   if (env.searchLang) {
     // yt-dlp keeps only the last "youtube:" extractor-args, so add to the ones in YTDLP_ARGS.
     let own = '';
@@ -82,7 +64,7 @@ export async function searchLocaleArgs() {
     const kept = own.split(';').filter((part) => part && !/^lang=/i.test(part));
     args.push('--extractor-args', `youtube:${[...kept, `lang=${env.searchLang}`].join(';')}`);
   }
-  return args;
+  return { args, pref };
 }
 
 export function searchYoutube(query, count = 8) {
@@ -93,7 +75,8 @@ export function searchYoutube(query, count = 8) {
     const run = searchChain.then(async () => {
       try {
         if (Date.now() < searchPausedUntil) throw new SearchSkipped('YouTube searches are paused after a bot check');
-        const { stdout } = await runOnMain([...(await searchLocaleArgs()), '--flat-playlist', '-J', '--', `ytsearch${count}:${query}`], { timeoutMs: 30000 });
+        const { args, pref } = searchLocale();
+        const { stdout } = await runOnMain([...args, '--flat-playlist', '-J', '--', `ytsearch${count}:${query}`], { timeoutMs: 30000, pref });
         const data = JSON.parse(stdout);
         return (data.entries || [])
           .filter((e) => e && YT_ID.test(e.id || ''))

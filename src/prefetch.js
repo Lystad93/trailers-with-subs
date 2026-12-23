@@ -1,6 +1,8 @@
 // Fetches and translates subtitles ahead of time for the titles on chosen MDBList lists, so the
 // first play has them. AIOMetadata asks about every catalog title, and its warm-up looks just like
 // a person opening a title, so stream requests never start this: only the lists do.
+import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { env, log } from './env.js';
 import { decodeConfig } from './config.js';
 import { findTrailers } from './trailers.js';
@@ -189,7 +191,25 @@ export async function runPrefetch({
   return counts;
 }
 
-export function startPrefetch() {
+// When the last round ended, so that a restart does not start a new one and wear the account out.
+const roundFile = () => path.join(env.cacheDir, 'prefetch.json');
+const asked = () => JSON.stringify([env.prefetchLists, env.prefetchManifest]);
+
+/** How long until the next round: at once (nearly) the first time and when the lists have changed. */
+export async function firstDelay(now = Date.now()) {
+  try {
+    const last = JSON.parse(await fsp.readFile(roundFile(), 'utf8'));
+    if (last.asked === asked()) return Math.max(FIRST_RUN_MS, Math.min(last.at + env.prefetchHours * HOUR - now, env.prefetchHours * HOUR));
+  } catch {
+    /* no round yet */
+  }
+  return FIRST_RUN_MS;
+}
+
+export const noteRound = (at = Date.now()) =>
+  fsp.writeFile(roundFile(), JSON.stringify({ at, asked: asked() })).catch((err) => log.warn(`prefetch: could not save when it ran: ${err.message}`));
+
+export async function startPrefetch() {
   if (!env.prefetchLists.length) return;
   const config = settingsFrom(env.prefetchManifest);
   if (!config) {
@@ -200,16 +220,18 @@ export function startPrefetch() {
     log.warn('prefetch: needs a TMDB key, in TMDB_API_KEY or in the settings of PREFETCH_MANIFEST; nothing is fetched ahead of time');
     return;
   }
-  log.info(`prefetch: subtitles for ${env.prefetchLists.length} MDBList list(s), every ${env.prefetchHours} hours`);
+  const wait = await firstDelay();
+  log.info(`prefetch: subtitles for ${env.prefetchLists.length} MDBList list(s), every ${env.prefetchHours} hours; the next round starts in ${Math.round(wait / 60000)} minutes`);
   // The next round is planned when one ends, so two never overlap.
   const round = async () => {
     try {
       const counts = await runPrefetch({ config });
       status = { lastRun: new Date().toISOString(), ...counts };
+      await noteRound();
     } catch (err) {
       log.warn(`prefetch: ${err.message}`);
     }
     setTimeout(round, env.prefetchHours * HOUR).unref();
   };
-  setTimeout(round, FIRST_RUN_MS).unref();
+  setTimeout(round, wait).unref();
 }

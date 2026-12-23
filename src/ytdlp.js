@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { env, log, logThrottled } from './env.js';
+import { borrowCookies, clearBorrowed, sessionOf } from './cookies.js';
 
 export const BOT_CHECK = /not a bot|requiring a captcha/i;
 export const RATE_LIMITED = /HTTP Error 429|Too Many Requests|has been rate-limited/i;
@@ -14,6 +15,7 @@ export const RATE_LIMITED = /HTTP Error 429|Too Many Requests|has been rate-limi
 export const PROXY_DOWN = /ProxyError|Socks\w*Error|SocksHTTPS?Connection|Unable to connect to proxy/i;
 
 const MINUTE = 60 * 1000;
+const SESSION_ENDED = /cookies are no longer valid/i; // a warning of yt-dlp's
 const PROXY_REST_MS = 2 * MINUTE;
 const BLOCKED_REST_MS = 30 * MINUTE; // doubled each time in a row, up to:
 const BLOCKED_REST_MAX_MS = 6 * 60 * MINUTE;
@@ -23,16 +25,33 @@ export const MAIN = 0;
 const isProxyArg = (a) => /^--proxy(=|$)/.test(a);
 const mainHasProxy = () => env.ytdlpArgs.some(isProxyArg);
 
-const routes = [{ name: 'main' }, ...env.ytdlpFallbacks].map((r) => ({ ...r, restUntil: 0, blocks: 0, reason: null, lastError: null }));
+const routes = [{ name: 'main' }, ...env.ytdlpFallbacks].map((r) => ({ ...r, ...unused() }));
+function unused() {
+  return { restUntil: 0, blocks: 0, reason: null, lastError: null, blockedSession: null, wantsCookies: false, sessionEnded: false };
+}
+const cookiesOf = (number) => (number === MAIN ? env.cookies : routes[number].cookies);
+
+// A blocked route whose cookie file has been replaced may be used again at once.
+function noticeNewCookies() {
+  for (const [i, route] of routes.entries()) {
+    if (!route.wantsCookies) continue;
+    const now = sessionOf(cookiesOf(i));
+    if (!now || now === route.blockedSession) continue;
+    log.info(`YouTube route "${route.name}" has new cookies; trying it again`);
+    Object.assign(route, unused());
+  }
+}
 
 export const hasFallbacks = () => routes.length > 1;
 
 /** For /health: which routes work. Says nothing about addresses or accounts. */
 export function routeStatus() {
+  noticeNewCookies();
   const now = Date.now();
   return routes.map((r) => ({
     name: r.name,
     ...(r.restUntil > now ? { ok: false, reason: r.reason, until: new Date(r.restUntil).toISOString() } : { ok: true }),
+    ...(r.sessionEnded ? { cookies: 'no longer valid' } : {}),
   }));
 }
 
@@ -41,9 +60,9 @@ export function routeNumber(name) {
   return routes.findIndex((r) => r.name === name || r.name === `fallback ${name}`);
 }
 
-export function baseArgs(route = MAIN) {
-  const { proxy, cookies } = route === MAIN ? { cookies: env.cookies } : routes[route];
-  const args = ['--no-warnings', '--no-playlist', '--no-progress'];
+export function baseArgs(route = MAIN, cookies = cookiesOf(route)) {
+  const { proxy } = routes[route];
+  const args = ['--no-playlist', '--no-progress'];
   if (env.jsRuntime) args.push('--js-runtimes', env.jsRuntime);
   if (cookies) args.push('--cookies', cookies);
   if (route === MAIN) return [...args, ...env.ytdlpArgs];
@@ -51,10 +70,27 @@ export function baseArgs(route = MAIN) {
   return [...args, ...own, '--proxy', proxy || '']; // empty = no proxy, whatever the environment says
 }
 
+/**
+ * Arguments for one run on a route, with cookies of its own; call finished(stderr, signal) when it is over.
+ * account: false leaves the Google account out. pref: see borrowCookies.
+ */
+export function startRun(route = MAIN, { account = true, pref } = {}) {
+  const source = account ? cookiesOf(route) : '';
+  const own = borrowCookies(source, pref);
+  const finished = (stderr = '', signal = null) => {
+    const { ended } = own?.giveBack({ keep: !signal }) ?? {}; // a killed run may have left half a file
+    if (!account || !(ended || SESSION_ENDED.test(stderr))) return;
+    Object.assign(routes[route], { sessionEnded: true, wantsCookies: true, blockedSession: sessionOf(source) });
+    logThrottled(`session-ended-${route}`, 30 * MINUTE, 'warn', `YouTube route "${routes[route].name}": its cookies are no longer valid, because YouTube has ended that session. Export new ones from a private window to ${source}`);
+  };
+  return { args: baseArgs(route, own?.file ?? source), finished };
+}
+
 // allowPartial: a long listing that YouTube cuts short still prints what it got; accept that.
-function spawnYtdlp(args, route, { timeoutMs = 60000, allowPartial = false } = {}) {
+function spawnYtdlp(args, route, { timeoutMs = 60000, allowPartial = false, account, pref } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(env.ytdlp, [...baseArgs(route), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const run = startRun(route, { account, pref });
+    const child = spawn(env.ytdlp, [...run.args, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
@@ -66,12 +102,14 @@ function spawnYtdlp(args, route, { timeoutMs = 60000, allowPartial = false } = {
     child.stderr.on('data', (d) => (stderr += d));
     child.on('error', (err) => {
       clearTimeout(timer);
+      run.finished();
       reject(err);
     });
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       clearTimeout(timer);
+      run.finished(stderr, signal);
       if (code === 0 || (allowPartial && stdout.trim().startsWith('{'))) return resolve({ stdout, stderr, route });
-      const detail = stderr.trim().split('\n').slice(-2).join(' ');
+      const detail = stderr.trim().split('\n').filter((l) => !/^\s*WARNING:/.test(l)).slice(-2).join(' ');
       const err = new Error(timedOut ? `yt-dlp timed out after ${timeoutMs / 1000}s ${detail}`.trim() : `yt-dlp exited ${code}: ${detail}`);
       err.timedOut = timedOut;
       err.route = route;
@@ -95,12 +133,16 @@ export function noteRouteError(number, err) {
   const route = routes[number];
   const blocked = problem === 'bot check' || problem === 'rate limit';
   const rest = blocked ? Math.min(BLOCKED_REST_MS * 2 ** route.blocks, BLOCKED_REST_MAX_MS) : PROXY_REST_MS;
-  if (blocked) route.blocks++;
+  if (blocked) {
+    route.blocks++;
+    route.wantsCookies = true;
+    route.blockedSession = sessionOf(cookiesOf(number));
+  }
   route.restUntil = Date.now() + rest;
   route.reason = problem;
   route.lastError = err;
   const others = routes.filter((r) => r.restUntil <= Date.now()).map((r) => r.name);
-  const hint = problem === 'bot check' ? ' Its cookies may have expired.' : '';
+  const hint = problem === 'bot check' ? ` ${botCheckCause(number)}.` : '';
   log[others.length ? 'warn' : 'error'](
     `YouTube route "${route.name}" is DOWN (${problem}); not used for ${Math.round(rest / MINUTE)} minutes.${hint} ` +
       (others.length ? `Still working: ${others.join(', ')}` : 'No route is left, so new trailers cannot be fetched')
@@ -108,11 +150,19 @@ export function noteRouteError(number, err) {
   return true;
 }
 
+// What a bot check comes from, as far as it can be told.
+function botCheckCause(number) {
+  if (!cookiesOf(number)) return 'It has no cookies';
+  if (routes[number].sessionEnded) return 'Its cookies are no longer valid: export new ones';
+  if (!sessionOf(cookiesOf(number))) return 'Its cookie file has no signed-in YouTube session: export new ones';
+  return 'YouTube did not end the session of its cookies, so it is the address or the account that is blocked';
+}
+
 function noteRouteWorks(number) {
   const route = routes[number];
   if (!route.reason) return;
   log.info(`YouTube route "${route.name}" works again`);
-  Object.assign(route, { restUntil: 0, blocks: 0, reason: null, lastError: null });
+  Object.assign(route, { restUntil: 0, blocks: 0, reason: null, lastError: null, wantsCookies: route.sessionEnded });
 }
 
 // A proxy such as WARP loses its connection now and then, often for a moment: try it twice.
@@ -134,6 +184,7 @@ async function runOn(number, args, options) {
  */
 export async function runYtdlp(args, { only, ...options } = {}) {
   if (only !== undefined) return runOn(only, args, options);
+  noticeNewCookies();
   const all = routes.map((_, i) => i);
   const awake = all.filter((i) => routes[i].restUntil <= Date.now());
   // Every route resting: ask the one due back first, rather than giving up unasked.
@@ -149,22 +200,40 @@ export async function runYtdlp(args, { only, ...options } = {}) {
   }
 }
 
-/** Work that can wait uses the main route only, and does not ask while that rests. */
+let accountNeededUntil = 0;
+
+/**
+ * Searches and channel lists: the main route only, and not while that rests. YouTube seldom asks who
+ * wants those, so the account is spared and used only for a day after a bot check without it.
+ */
 export async function runOnMain(args, options) {
+  noticeNewCookies();
   const main = routes[MAIN];
+  if (env.cookies && Date.now() >= accountNeededUntil) {
+    // A block of the route is mostly a block of its account, which is not used here.
+    if (main.restUntil > Date.now() && main.reason !== 'bot check') throw main.lastError;
+    try {
+      return await runOn(MAIN, args, { ...options, account: false });
+    } catch (err) {
+      if (!BOT_CHECK.test(err.message)) throw err;
+      accountNeededUntil = Date.now() + 24 * 60 * MINUTE;
+      log.info('YouTube wants a signed-in account for searches and channel lists too; using the main route\'s cookies for a day');
+    }
+  }
   if (main.restUntil > Date.now()) throw main.lastError;
   return runOn(MAIN, args, options);
 }
 
 export function botCheckHint(source) {
   const advice = env.cookies
-    ? 'the cookies in YTDLP_COOKIES have probably expired: export new ones from a private window.'
+    ? `on the main route: ${botCheckCause(MAIN)}.`
     : 'give yt-dlp cookies (YTDLP_COOKIES=/data/cookies.txt) or route it through a proxy (e.g. YTDLP_ARGS=--proxy http://warp:1080).';
   logThrottled('yt-bot-check', 10 * MINUTE, 'warn', `YouTube is asking this server to "confirm you're not a bot" (${source}). Datacenter IPs get this often: ${advice}`);
 }
 
 /** Says at start-up which routes there are, and warns about a cookie file that cannot work. */
 export function checkRoutes() {
+  clearBorrowed();
   const files = new Map();
   for (const [i, route] of routes.entries()) {
     const cookies = i === MAIN ? env.cookies : route.cookies;
@@ -173,7 +242,9 @@ export function checkRoutes() {
       fs.accessSync(cookies, fs.constants.R_OK | fs.constants.W_OK); // yt-dlp writes renewed cookies back
     } catch {
       log.warn(`YouTube route "${route.name}": the cookie file ${cookies} is missing, or this server may not read and write it`);
+      continue;
     }
+    if (!sessionOf(cookies)) log.warn(`YouTube route "${route.name}": ${cookies} has no signed-in YouTube session (LOGIN_INFO), so its cookies do not help. Export new ones from a private window`);
     if (files.has(cookies)) log.warn(`YouTube routes "${files.get(cookies)}" and "${route.name}" share a cookie file, so both stop when that account is blocked`);
     files.set(cookies, route.name);
   }
@@ -181,5 +252,6 @@ export function checkRoutes() {
 }
 
 export function resetRoutesForTests() {
-  for (const r of routes) Object.assign(r, { restUntil: 0, blocks: 0, reason: null, lastError: null });
+  for (const r of routes) Object.assign(r, unused());
+  accountNeededUntil = 0;
 }

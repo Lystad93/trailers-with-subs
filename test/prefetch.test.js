@@ -152,3 +152,14 @@ test('a list that cannot be read does not stop the addon', async () => {
   const { counts } = await round(1, () => ({ srt: 'x' }), { fetchImpl: async () => ({ ok: false, status: 503 }) });
   assert.equal(counts.titles, 0);
 });
+
+test('a restart does not start a new round before it is due', async () => {
+  const { firstDelay, noteRound } = await import('../src/prefetch.js');
+  const HOUR = 3600000;
+  const now = Date.now();
+  assert.equal(await firstDelay(now), 120000);
+  await noteRound(now - HOUR);
+  assert.equal(await firstDelay(now), 5 * HOUR);
+  await noteRound(now - 7 * HOUR);
+  assert.equal(await firstDelay(now), 120000);
+});

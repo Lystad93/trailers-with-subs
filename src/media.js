@@ -6,7 +6,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { env, log } from './env.js';
 import { getInfo, forgetInfo, pickFormats, subtitlePlan } from './youtube.js';
-import { runYtdlp, baseArgs, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from './ytdlp.js';
+import { runYtdlp, startRun, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from './ytdlp.js';
 import { noteShort } from './shorts.js';
 import { loadNoSubs, noteNoSubs, forgetNoSubs, NO_CAPTIONS_MS } from './nosubs.js';
 import { translateCues, translatorName } from './translate.js';
@@ -274,9 +274,13 @@ function trackTypes(file) {
 
 // Spawns yt-dlp writing one format to stdout, using the info already fetched.
 function defaultOpenSource(infoPath, formatId, info) {
-  return spawn(env.ytdlp, [...baseArgs(info.route), '--quiet', '--load-info-json', infoPath, '-f', formatId, '-o', '-'], {
+  const run = startRun(info.route);
+  const child = spawn(env.ytdlp, [...run.args, '--no-warnings', '--quiet', '--load-info-json', infoPath, '-f', formatId, '-o', '-'], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  child.once('close', (_code, signal) => run.finished('', signal));
+  child.once('error', () => run.finished());
+  return child;
 }
 
 async function defaultFetchSubtitle(infoPath, subKey, workDir, info) {

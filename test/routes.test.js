@@ -13,7 +13,7 @@ fs.writeFileSync(
   `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv;
-const name = require('node:path').basename(args[args.indexOf('--cookies') + 1], '.txt');
+const name = args.includes('--cookies') ? require('node:path').basename(args[args.indexOf('--cookies') + 1], '.txt') : 'none';
 const proxy = args[args.lastIndexOf('--proxy') + 1];
 fs.appendFileSync(${JSON.stringify(file('calls'))}, name + ' ' + (proxy || 'direct') + '\\n');
 const plan = JSON.parse(fs.readFileSync(${JSON.stringify(file('plan'))}, 'utf8'));
@@ -107,14 +107,19 @@ test('with every route down, the one due back first is still asked', async () =>
 });
 
 test('searches and channel lists stay on the main route', async () => {
-  plan({ main: ['bot'] });
-  await assert.rejects(runOnMain(['-J']), /not a bot/);
-  await runYtdlp(['-J']);
+  // Without the account as long as YouTube allows it, also while the account is blocked.
+  await runOnMain(['-J']);
+  assert.deepEqual(calls(), ['none socks5h://warp:1080']);
   plan({ main: ['bot'] });
   await runYtdlp(['-J']); // now main rests
   plan();
-  await assert.rejects(runOnMain(['-J']), /not a bot/);
-  assert.deepEqual(calls(), []);
+  await runOnMain(['-J']);
+  assert.deepEqual(calls(), ['none socks5h://warp:1080']);
+  resetRoutesForTests();
+  plan({ none: ['bot'] });
+  await runOnMain(['-J']);
+  await runOnMain(['-J']);
+  assert.deepEqual(calls(), ['none socks5h://warp:1080', MAIN, MAIN]);
 });
 
 test('video details remember their route, and new links come from another when it goes down', async () => {
@@ -144,4 +149,16 @@ test('the prefetch stops when the main route is blocked and leaves the fallbacks
   assert.deepEqual(calls(), [MAIN]);
   assert.match((await round()).stopped, /main YouTube route is down/);
   assert.deepEqual(calls(), [MAIN]);
+});
+
+test('new cookies end the rest of a blocked route', async () => {
+  const jar = (session) => fs.writeFileSync(file('main.txt'), `.youtube.com\tTRUE\t/\tTRUE\t2000000000\tLOGIN_INFO\t${session}\n`);
+  jar('old');
+  plan({ main: ['bot'] });
+  await runYtdlp(['-J']);
+  assert.deepEqual(downRoutes(), ['main: bot check']);
+  jar('new');
+  assert.deepEqual(downRoutes(), []);
+  assert.equal((await runYtdlp(['-J'])).route, 0);
+  fs.rmSync(file('main.txt'));
 });

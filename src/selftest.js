@@ -31,7 +31,7 @@ await initMedia({ work });
 const workDir = await fsp.mkdtemp(path.join(env.cacheDir, work, 'build-'));
 console.log(`Translator: ${translatorName() || 'none (set GEMINI_API_KEY); YouTube\'s own translation is used'}`);
 const shown = only === undefined ? routeStatus().map((r, i) => i) : [only];
-for (const i of shown) console.log(`Route "${routeStatus()[i].name}": ${baseArgs(i).slice(3).map((a) => a.replace(/\/\/[^/@]*@/, '//***@') || '""').join(' ')}`);
+for (const i of shown) console.log(`Route "${routeStatus()[i].name}": ${baseArgs(i).slice(2).map((a) => a.replace(/\/\/[^/@]*@/, '//***@') || '""').join(' ')}`);
 let failed = false;
 try {
   const { outPath, retrySubs } = await buildVideo(videoId, profile, workDir, only === undefined ? {} : { getInfo: (id) => getInfo(id, { only }) });

@@ -202,7 +202,8 @@ not downloaded. Trailers that already have subtitles are skipped, and ones witho
 left alone for three days. Only these lists start this: AIOMetadata's nightly catalog warm-up asks
 about every title, and must not cause thousands of translations.
 
-Each trailer costs a few requests to YouTube and one translation. The addon asks about one at a time and
+Each trailer costs a few requests to YouTube and one translation. A restart does not start a
+new round before it is due. The addon asks about one at a time and
 ends the round when YouTube answers with a bot check or a rate limit, or when three in a row fail. The
 log has one `prefetch:` line per round, and `/health` shows the last one. To turn it off, empty
 `PREFETCH_LISTS` and restart.
@@ -223,7 +224,11 @@ YTDLP_FALLBACK_1_COOKIES=/data/cookies-1.txt
   apply to every route.
 - A route YouTube blocks rests for 30 minutes, then twice as long each time it is still blocked, up to
   6 hours. One whose proxy is down rests for 2 minutes. The log says `YouTube route "main" is DOWN` and
-  why, and `/health` lists the routes. After replacing a cookie file, restart the addon so the route is used at once.
+  why, and `/health` lists the routes. A replaced cookie file is noticed, and the route is then used again at once.
+- The log tells dead cookies from a blocked address: `its cookies are no longer valid` means YouTube has ended
+  the session, and only new cookies help. `YouTube did not end the session` means the address or the account is
+  blocked for now.
+- Searches and channel lists are done without the Google account unless YouTube insists, to spare it.
 - Only trailers someone plays use the fallbacks. Searches, channel lists and the subtitle prefetch wait for the
   main route, so they cannot get every account blocked.
 
