@@ -1,104 +1,41 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { env, log, logThrottled } from './env.js';
+import { env } from './env.js';
 import { Memo } from './memo.js';
+import { runYtdlp, runOnMain, noteRouteError, BOT_CHECK, botCheckHint } from './ytdlp.js';
 
 export const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 const NORWEGIAN = /^(nb|no|nn)(?:[-_]|$)/i;
 
-const isProxyArg = (a) => /^--proxy(=|$)/.test(a);
-
-// direct: leave out the proxy in YTDLP_ARGS.
-export function baseArgs({ direct = false } = {}) {
-  const args = ['--no-warnings', '--no-playlist', '--no-progress'];
-  if (env.jsRuntime) args.push('--js-runtimes', env.jsRuntime);
-  if (env.cookies) args.push('--cookies', env.cookies);
-  if (!direct) return [...args, ...env.ytdlpArgs];
-  const own = env.ytdlpArgs.filter((a, i, all) => !isProxyArg(a) && all[i - 1] !== '--proxy');
-  return [...args, ...own, '--proxy', '']; // empty = no proxy, whatever the environment says
-}
-
-// The proxy itself failed; YouTube was never reached.
-export const PROXY_DOWN = /ProxyError|Socks\w*Error|SocksHTTPS?Connection|Unable to connect to proxy/i;
-const PROXY_REST_MS = 2 * 60 * 1000;
-let directUntil = 0;
-
-// A proxy such as WARP loses its connection now and then, often for a moment: try once more, then
-// (with YTDLP_PROXY_FALLBACK=1) without it. While it is down, later calls go direct at once.
-// Resolves with `direct`: YouTube's download links only work from the address that asked for them.
-export async function runYtdlp(args, { direct, ...options } = {}) {
-  if (direct !== undefined || !env.ytdlpArgs.some(isProxyArg)) {
-    return { ...(await spawnYtdlp(args, { ...options, direct })), direct: Boolean(direct) };
-  }
-  if (Date.now() >= directUntil) {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return { ...(await spawnYtdlp(args, options)), direct: false };
-      } catch (err) {
-        if (!PROXY_DOWN.test(err.message)) throw err;
-        if (attempt === 1) {
-          await new Promise((r) => setTimeout(r, env.proxyRetryMs));
-          continue;
-        }
-        logThrottled('proxy-down', 60 * 1000, 'warn', `The proxy in YTDLP_ARGS does not reach YouTube${env.proxyFallback ? '; going without it for 2 minutes' : ' (YTDLP_PROXY_FALLBACK=1 goes without it when that happens)'}`);
-        if (!env.proxyFallback) throw err;
-        directUntil = Date.now() + PROXY_REST_MS;
-        break;
-      }
-    }
-  }
-  return { ...(await spawnYtdlp(args, { ...options, direct: true })), direct: true };
-}
-
-// allowPartial: a long listing that YouTube cuts short still prints what it got; accept that.
-function spawnYtdlp(args, { timeoutMs = 60000, allowPartial = false, direct = false } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(env.ytdlp, [...baseArgs({ direct }), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
-    child.stdout.on('data', (d) => (stdout += d));
-    child.stderr.on('data', (d) => (stderr += d));
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0 || (allowPartial && stdout.trim().startsWith('{'))) resolve({ stdout, stderr });
-      else reject(new Error(`yt-dlp exited ${code}: ${stderr.trim().split('\n').slice(-2).join(' ')}`));
-    });
-  });
-}
-
 const infoMemo = new Memo({ max: 300 });
+const INFO_TTL_MS = 60 * 60 * 1000;
 
 // Full video info including Norwegian translations of human-made subtitles
 // (yt-dlp only lists those when automatic subtitles are requested).
-export function getInfo(videoId) {
-  if (!YT_ID.test(videoId)) return Promise.reject(new Error('bad video id'));
+// `route` in the result is the one it was fetched over; downloads have to use the same.
+// only: use just this route (see ytdlp.js), as the prefetch and the self-test do.
+export async function getInfo(videoId, { only } = {}) {
+  if (!YT_ID.test(videoId)) throw new Error('bad video id');
+  const known = infoMemo.get(videoId);
+  if (known && (only === undefined || known.route === only)) return known;
+  const args = ['-J', '--write-subs', '--write-auto-subs', '--', `https://www.youtube.com/watch?v=${videoId}`];
   // googlevideo links expire after ~6h; keep well inside that.
-  return infoMemo.wrap(videoId, 60 * 60 * 1000, async () => {
-    const { stdout, direct } = await runYtdlp(['-J', '--write-subs', '--write-auto-subs', '--', `https://www.youtube.com/watch?v=${videoId}`], {
-      timeoutMs: 90000,
-    });
-    return { ...JSON.parse(stdout), fetchedDirect: direct };
+  const key = only === undefined ? videoId : `${videoId}@${only}`;
+  const info = await infoMemo.wrap(key, INFO_TTL_MS, async () => {
+    const { stdout, route } = await runYtdlp(args, { timeoutMs: 90000, only });
+    return { ...JSON.parse(stdout), route };
   });
+  if (only !== undefined) infoMemo.set(videoId, info, INFO_TTL_MS);
+  return info;
 }
 
-export const forgetInfo = (videoId) => infoMemo.store.delete(videoId);
-
-export const BOT_CHECK = /confirm you(?:'|’)re not a bot|Sign in to confirm/i;
-
-export function botCheckHint(source) {
-  logThrottled(
-    'yt-bot-check',
-    10 * 60 * 1000,
-    'warn',
-    `YouTube is asking this server to "confirm you're not a bot" (${source}). Datacenter IPs get this often: ` +
-      'route yt-dlp through a proxy (e.g. YTDLP_ARGS=--proxy http://warp:1080) or give it cookies (YTDLP_COOKIES=/data/cookies.txt).'
-  );
+/** Drops the fetched details, so the next attempt gets new links; over another route if `err` says this one is down. */
+export function forgetInfo(videoId, err) {
+  const info = infoMemo.get(videoId);
+  if (!info) return;
+  if (err) noteRouteError(info.route, err);
+  infoMemo.store.delete(videoId);
+  infoMemo.store.delete(`${videoId}@${info.route}`);
 }
 
 export class SearchSkipped extends Error {}
@@ -156,7 +93,7 @@ export function searchYoutube(query, count = 8) {
     const run = searchChain.then(async () => {
       try {
         if (Date.now() < searchPausedUntil) throw new SearchSkipped('YouTube searches are paused after a bot check');
-        const { stdout } = await runYtdlp([...(await searchLocaleArgs()), '--flat-playlist', '-J', '--', `ytsearch${count}:${query}`], { timeoutMs: 30000 });
+        const { stdout } = await runOnMain([...(await searchLocaleArgs()), '--flat-playlist', '-J', '--', `ytsearch${count}:${query}`], { timeoutMs: 30000 });
         const data = JSON.parse(stdout);
         return (data.entries || [])
           .filter((e) => e && YT_ID.test(e.id || ''))

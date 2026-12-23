@@ -4,7 +4,8 @@
 import { env, log } from './env.js';
 import { decodeConfig } from './config.js';
 import { findTrailers } from './trailers.js';
-import { getInfo, BOT_CHECK, botCheckHint } from './youtube.js';
+import { getInfo } from './youtube.js';
+import { MAIN, routeStatus, noteRouteError, BOT_CHECK, RATE_LIMITED, botCheckHint } from './ytdlp.js';
 import { norwegianSubtitles, readSubCache } from './media.js';
 import { noSubs, noteNoSubs } from './nosubs.js';
 
@@ -12,7 +13,6 @@ const HOUR = 60 * 60 * 1000;
 const FIRST_RUN_MS = 2 * 60 * 1000; // lets the channel lists load first
 const MAX_FAILURES_IN_A_ROW = 3;
 const GONE = /Video unavailable|Private video|has been removed|no longer available|not available in your country|confirm your age/i;
-const RATE_LIMITED = /HTTP Error 429|Too Many Requests/i;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -66,6 +66,17 @@ async function fetchList(input, fetchImpl) {
   return titlesOf(body);
 }
 
+// The main route only: a round must not get the fallbacks' accounts blocked too.
+async function mainInfo(videoId) {
+  if (!routeStatus()[MAIN].ok) throw new Error(`the main YouTube route is down (${routeStatus()[MAIN].reason})`);
+  try {
+    return await getInfo(videoId, { only: MAIN });
+  } catch (err) {
+    noteRouteError(MAIN, err);
+    throw err;
+  }
+}
+
 /**
  * One round over the lists. Each title's first trailer that needs subtitles gets them, one at a
  * time. Stops early when YouTube blocks the server or several trailers in a row fail.
@@ -77,7 +88,7 @@ export async function runPrefetch({
   gapMs = env.prefetchGapMs,
   fetchImpl = fetch,
   find = findTrailers,
-  loadInfo = getInfo,
+  loadInfo = mainInfo,
   subtitles = norwegianSubtitles,
 } = {}) {
   const counts = { titles: 0, fetched: 0, ready: 0, noTrailer: 0, noSubtitles: 0, failed: 0, stopped: null };
@@ -145,13 +156,15 @@ export async function runPrefetch({
         fail(`${title.title} [${videoId}]`, 'no subtitles this time');
       }
     } catch (err) {
-      if (BOT_CHECK.test(err.message)) {
+      if (/main YouTube route is down/.test(err.message)) {
+        counts.stopped = err.message;
+      } else if (BOT_CHECK.test(err.message)) {
         counts.failed++;
         counts.stopped = 'YouTube bot check';
         botCheckHint('fetching subtitles ahead of time');
       } else if (RATE_LIMITED.test(err.message)) {
         counts.failed++;
-        counts.stopped = 'YouTube rate limit (HTTP 429)';
+        counts.stopped = 'YouTube rate limit';
       } else if (GONE.test(err.message)) {
         counts.noSubtitles++;
         failuresInARow = 0;

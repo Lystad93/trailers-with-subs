@@ -1,29 +1,40 @@
 // Builds one trailer from the command line and says what happened and how long each step took:
-//   node src/selftest.js <YouTube id or link> [burn]
+//   node src/selftest.js <YouTube id or link> [burn] [route=main|1|2…]
+// route tries just that route to YouTube (see YTDLP_FALLBACK_1_PROXY); without it, the first that works.
 // In Docker: docker exec trailers-with-subs node src/selftest.js <id>
 import { spawnSync } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { env } from './env.js';
 import { buildVideo, initMedia } from './media.js';
+import { getInfo } from './youtube.js';
+import { baseArgs, routeNumber, routeStatus } from './ytdlp.js';
 import { translatorName } from './translate.js';
 
 const arg = process.argv[2] || '';
 const videoId = /(?:v=|youtu\.be\/|^)([A-Za-z0-9_-]{11})(?:[&?].*)?$/.exec(arg)?.[1];
 if (!videoId) {
-  console.error('Usage: node src/selftest.js <YouTube id or link> [burn]');
+  console.error('Usage: node src/selftest.js <YouTube id or link> [burn] [route=main|1|2…]');
   process.exit(2);
 }
-const profile = { mode: 'sub', q: 1080, codec: 'h264', subs: process.argv[3] === 'burn' ? 'burn' : 'soft', auto: true };
+const options = process.argv.slice(3);
+const routeName = options.find((o) => o.startsWith('route='))?.slice(6);
+const only = routeName === undefined ? undefined : routeNumber(routeName);
+if (only === -1) {
+  console.error(`No route "${routeName}". There is: ${routeStatus().map((r) => r.name).join(', ')}`);
+  process.exit(2);
+}
+const profile = { mode: 'sub', q: 1080, codec: 'h264', subs: options.includes('burn') ? 'burn' : 'soft', auto: true };
 
 const work = 'selftest';
 await initMedia({ work });
 const workDir = await fsp.mkdtemp(path.join(env.cacheDir, work, 'build-'));
 console.log(`Translator: ${translatorName() || 'none (set GEMINI_API_KEY); YouTube\'s own translation is used'}`);
-console.log(`yt-dlp arguments: ${env.ytdlpArgs.join(' ') || '(none)'}${env.cookies ? ` + cookies ${env.cookies}` : ''}`);
+const shown = only === undefined ? routeStatus().map((r, i) => i) : [only];
+for (const i of shown) console.log(`Route "${routeStatus()[i].name}": ${baseArgs(i).slice(3).map((a) => a.replace(/\/\/[^/@]*@/, '//***@') || '""').join(' ')}`);
 let failed = false;
 try {
-  const { outPath, retrySubs } = await buildVideo(videoId, profile, workDir);
+  const { outPath, retrySubs } = await buildVideo(videoId, profile, workDir, only === undefined ? {} : { getInfo: (id) => getInfo(id, { only }) });
   const probe = spawnSync(env.ffprobe, ['-v', 'error', '-show_entries', 'format=duration,size:stream=codec_type,codec_name,height:stream_tags=language', '-of', 'json', outPath]);
   const data = JSON.parse(probe.stdout.toString() || '{}');
   const streams = (data.streams || []).map((s) => `${s.codec_type} ${s.codec_name}${s.height ? ` ${s.height}p` : ''}${s.tags?.language ? ` [${s.tags.language}]` : ''}`);

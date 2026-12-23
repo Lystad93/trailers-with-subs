@@ -119,7 +119,7 @@ test('the round ends at once when YouTube blocks the server', async () => {
       },
     });
     assert.equal(asked, 1);
-    assert.match(counts.stopped, /bot check|429/);
+    assert.match(counts.stopped, /bot check|rate limit/);
   }
 });
 

@@ -43,8 +43,11 @@ export const env = {
   ytdlp: process.env.YTDLP_PATH || 'yt-dlp',
   ytdlpArgs: splitArgs(process.env.YTDLP_ARGS || ''),
   cookies: process.env.YTDLP_COOKIES || '',
-  // When the proxy in YTDLP_ARGS does not answer: ask YouTube without it.
-  proxyFallback: process.env.YTDLP_PROXY_FALLBACK === '1',
+  // Other routes to YouTube, used in order when the main one (the two above) is blocked or down.
+  ytdlpFallbacks: [1, 2, 3, 4, 5].flatMap((n) => {
+    const [proxy, cookies] = ['PROXY', 'COOKIES'].map((k) => (process.env[`YTDLP_FALLBACK_${n}_${k}`] || '').trim());
+    return proxy || cookies ? [{ name: `fallback ${n}`, proxy: /^direct$/i.test(proxy) ? '' : proxy, cookies }] : [];
+  }),
   proxyRetryMs: num(process.env.YTDLP_PROXY_RETRY_MS, 2000),
   // yt-dlp needs a JavaScript runtime for YouTube; Node is already here.
   jsRuntime: process.env.YTDLP_JS_RUNTIME ?? 'node',

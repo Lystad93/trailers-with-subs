@@ -169,7 +169,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `LIBRETRANSLATE_URL` / `LIBRETRANSLATE_API_KEY` | – | Or translate with a LibreTranslate server, e.g. `http://libretranslate:5000` |
 | `YTDLP_COOKIES` | – | Path to a cookies.txt, if YouTube asks you to sign in |
 | `YTDLP_ARGS` | – | Extra yt-dlp arguments, e.g. `--extractor-args youtube:player_client=…` |
-| `YTDLP_PROXY_FALLBACK` | `0` | `1` = when the proxy in `YTDLP_ARGS` does not answer (tried twice), ask YouTube without it for 2 minutes. Only useful when YouTube accepts the server's own address |
+| `YTDLP_FALLBACK_1_PROXY` / `YTDLP_FALLBACK_1_COOKIES` | – | Another route to YouTube for when the first is blocked, see [Fallback routes](#fallback-routes-to-youtube). Up to `_5_` |
 | `YTDLP_AUTO_UPDATE` | `1` | Update yt-dlp each time the container starts |
 | `MAX_DURATION` | `600` | Refuse videos longer than this many seconds |
 | `STREAM_BUDGET_MS` | `3000` | The longest a trailer lookup takes (AIOMetadata waits 6 s on a title's page, `TRAILER_ADDON_TIMEOUT_MS`). The YouTube search and the Shorts check stop waiting just before it; a title TMDB has not answered for by then gets "try again shortly" (HTTP 503). Either way the lookup finishes in the background and the next request is answered from the cache |
@@ -203,6 +203,32 @@ Each trailer costs a few requests to YouTube and one translation. The addon asks
 ends the round when YouTube answers with a bot check or a rate limit, or when three in a row fail. The
 log has one `prefetch:` line per round, and `/health` shows the last one. To turn it off, empty
 `PREFETCH_LISTS` and restart.
+
+## Fallback routes to YouTube
+
+`YTDLP_ARGS` and `YTDLP_COOKIES` are the main route to YouTube. When cookies expire or a proxy goes down,
+the addon can move on to another route, each with an address and a cookie file of its own:
+
+```bash
+YTDLP_COOKIES=/data/cookies.txt
+YTDLP_FALLBACK_1_PROXY=socks5h://warp:1080
+YTDLP_FALLBACK_1_COOKIES=/data/cookies-1.txt
+```
+
+- Use a different Google account for each cookie file. YouTube can block all sessions of one account at once.
+- `PROXY` can be `direct`, or left out, for the server's own address. The other arguments in `YTDLP_ARGS`
+  apply to every route.
+- A route YouTube blocks rests for 30 minutes, then twice as long each time it is still blocked, up to
+  6 hours. One whose proxy is down rests for 2 minutes. The log says `YouTube route "main" is DOWN` and
+  why, and `/health` lists the routes. After replacing a cookie file, restart the addon so the route is used at once.
+- Only trailers someone plays use the fallbacks. Searches, channel lists and the subtitle prefetch wait for the
+  main route, so they cannot get every account blocked.
+
+Test one route by itself:
+
+```bash
+docker exec -u node trailers-with-subs node src/selftest.js <YouTube id> route=1
+```
 
 ## How long AIOMetadata keeps an answer
 

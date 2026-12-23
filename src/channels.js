@@ -5,7 +5,8 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { env, log } from './env.js';
-import { runYtdlp, YT_ID, BOT_CHECK, botCheckHint } from './youtube.js';
+import { YT_ID } from './youtube.js';
+import { runOnMain, BOT_CHECK, botCheckHint } from './ytdlp.js';
 
 export const DEFAULT_CHANNELS = [
   { id: 'UCgich1wPX7rhFYJR8QU3kXg', name: 'United International Pictures Norway' },
@@ -182,7 +183,7 @@ async function saveIndex() {
 
 // One channel's newest videos. A long list can be cut short by YouTube; what was listed is kept.
 async function listChannel(channel, count) {
-  const { stdout } = await runYtdlp(
+  const { stdout } = await runOnMain(
     ['--flat-playlist', '--playlist-end', String(count), '-J', '--extractor-args', 'youtubetab:approximate_date', '--', channelUrl(channel.id)],
     { timeoutMs: 180000, allowPartial: true }
   );

@@ -9,6 +9,7 @@ import { initMedia, markUnsubtitled, sign, handlePlay } from './media.js';
 import { noSubs } from './nosubs.js';
 import { Memo } from './memo.js';
 import { YT_ID } from './youtube.js';
+import { routeStatus, checkRoutes } from './ytdlp.js';
 import { startPrefetch, prefetchStatus } from './prefetch.js';
 import { startChannelIndex, indexStatus } from './channels.js';
 
@@ -114,7 +115,7 @@ async function route(req, res) {
   const url = new URL(req.url, 'http://x');
   const parts = url.pathname.split('/').filter(Boolean);
 
-  if (parts[0] === 'health') return json(res, 200, { ok: true, version: pkg.version, channels: indexStatus(), prefetch: prefetchStatus() });
+  if (parts[0] === 'health') return json(res, 200, { ok: true, version: pkg.version, channels: indexStatus(), prefetch: prefetchStatus(), youtube: routeStatus() });
 
   // /play/<videoId>/<profile>/<sig>.mkv
   if (parts[0] === 'play' && parts.length === 4) {
@@ -205,6 +206,7 @@ export function createServer() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await initMedia();
+  checkRoutes();
   await startChannelIndex();
   markUnsubtitled().catch((err) => log.warn(`looking for trailers without subtitles: ${err.message}`));
   startPrefetch();

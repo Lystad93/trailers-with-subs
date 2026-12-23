@@ -5,7 +5,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { env, log } from './env.js';
-import { PROXY_DOWN, getInfo, forgetInfo, pickFormats, subtitlePlan, runYtdlp, baseArgs, BOT_CHECK, botCheckHint } from './youtube.js';
+import { getInfo, forgetInfo, pickFormats, subtitlePlan } from './youtube.js';
+import { runYtdlp, baseArgs, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from './ytdlp.js';
 import { noteShort } from './shorts.js';
 import { loadNoSubs, noteNoSubs, forgetNoSubs, NO_CAPTIONS_MS } from './nosubs.js';
 import { translateCues, translatorName } from './translate.js';
@@ -168,7 +169,7 @@ export function startJob(videoId, profileStr, profile, deps = {}) {
         const refused = /HTTP Error 403/.test(err.message);
         if (!(refused || PROXY_DOWN.test(err.message)) || job.partPath) throw err;
         log.warn(`${videoId}: ${refused ? 'YouTube refused the download (HTTP 403)' : 'the proxy failed'}; fetching new links and trying once more`);
-        forgetInfo(videoId);
+        forgetInfo(videoId, refused ? null : err);
         const again = path.join(workDir, 'again');
         await fsp.mkdir(again, { recursive: true });
         return build(again);
@@ -270,7 +271,7 @@ function trackTypes(file) {
 
 // Spawns yt-dlp writing one format to stdout, using the info already fetched.
 function defaultOpenSource(infoPath, formatId, info) {
-  return spawn(env.ytdlp, [...baseArgs({ direct: info?.fetchedDirect }), '--quiet', '--load-info-json', infoPath, '-f', formatId, '-o', '-'], {
+  return spawn(env.ytdlp, [...baseArgs(info.route), '--quiet', '--load-info-json', infoPath, '-f', formatId, '-o', '-'], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
@@ -278,7 +279,7 @@ function defaultOpenSource(infoPath, formatId, info) {
 async function defaultFetchSubtitle(infoPath, subKey, workDir, info) {
   await runYtdlp(
     ['--load-info-json', infoPath, '--skip-download', '--write-subs', '--write-auto-subs', '--sub-langs', subKey, '--sub-format', 'vtt', '-o', path.join(workDir, 'sub.%(ext)s')],
-    { timeoutMs: 60000, ...(info?.fetchedDirect ? { direct: true } : {}) }
+    { timeoutMs: 60000, only: info.route ?? MAIN }
   );
   const file = (await fsp.readdir(workDir)).find((f) => f.startsWith('sub.') && f.endsWith('.vtt'));
   if (!file) return null;
