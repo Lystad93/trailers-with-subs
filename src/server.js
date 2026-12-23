@@ -1,14 +1,15 @@
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env, log, logThrottled } from './env.js';
 import { decodeConfig, encodeConfig, makeProfile, parseProfile, DEFAULTS } from './config.js';
-import { findTrailers, findAlternative } from './trailers.js';
+import { findTrailers, findAlternative, rememberTitle } from './trailers.js';
 import { initMedia, hasSubs, markUnsubtitled, sign, handlePlay } from './media.js';
 import { noSubs } from './nosubs.js';
 import { isBlocked, isBlockedForViewer } from './blocked.js';
-import { Memo } from './memo.js';
+import { Memo, DiskMemo, loadMemos, saveMemos } from './memo.js';
 import { YT_ID } from './youtube.js';
 import { routeStatus, checkRoutes } from './ytdlp.js';
 import { startPrefetch, prefetchStatus } from './prefetch.js';
@@ -47,11 +48,15 @@ function json(res, status, body, maxAge = 0) {
   res.end(JSON.stringify(body));
 }
 
+// Answers are kept here, and not left to AIOMetadata, which knows only one lifetime for all. One in
+// streamMemo is given as it is; what became known about its videos since then ends it early.
 const streamMemo = new Memo({ max: 20000 });
-// The last trailers given for each title. AIOMetadata asks often and a catalog page waits only
-// 1.5 s for all its titles, so when a new lookup is not instant the last answer is given meanwhile.
-const lastAnswers = new Memo({ max: 20000 });
-const LAST_ANSWER_MS = 48 * 60 * 60 * 1000;
+const ANSWER_MS = 60 * 60 * 1000;
+const UNFINISHED_ANSWER_MS = 20 * 1000;
+// After that the title is looked up again. A catalog page waits only 1.5 s for all its titles, so
+// when that is not instant the last finished answer is given meanwhile, also after a restart.
+const lastAnswers = new DiskMemo('answers', { max: 20000 });
+const LAST_ANSWER_MS = 7 * 24 * 60 * 60 * 1000;
 const LAST_ANSWER_AFTER_MS = 300;
 const LATE = Symbol('late');
 // AIOMetadata keeps an answer for a day, but drops it 5 minutes before the first `expire=` time
@@ -192,13 +197,17 @@ async function route(req, res) {
     const started = Date.now();
     const deadline = started + Math.max(0, env.streamBudgetMs - 300);
     const kept = streamMemo.get(cacheKey);
-    const last = lastAnswers.get(cacheKey);
+    const lastKey = createHash('sha256').update(cacheKey).digest('base64url'); // the settings may hold a TMDB key
+    const last = lastAnswers.get(lastKey);
     const fallback = last && last.state === stateOf(last.videos, config.auto) ? last : null;
-    const sendLast = () => json(res, 200, { streams: withExpiry(fallback) }, 60);
+    const sendLast = () => {
+      rememberTitle(fallback.videos, type, id, config);
+      return json(res, 200, { streams: withExpiry(fallback.streams) });
+    };
     if (kept && kept.state !== stateOf(kept.videos, config.auto)) streamMemo.store.delete(cacheKey);
-    const work = streamMemo.wrap(cacheKey, (v) => (v.partial ? Math.min(600, env.partialRecheckSeconds / 2) * 1000 : 60 * 60 * 1000), async () => {
+    const work = streamMemo.wrap(cacheKey, (v) => (v.partial ? UNFINISHED_ANSWER_MS : ANSWER_MS), async () => {
       const built = await buildStreams(type, id, config, origin, { deadline });
-      if (built.length && !built.partial) lastAnswers.set(cacheKey, built, LAST_ANSWER_MS);
+      if (built.length && !built.partial) lastAnswers.set(lastKey, { streams: [...built], videos: built.videos, state: built.state }, LAST_ANSWER_MS);
       return built;
     });
     let timer;
@@ -218,8 +227,7 @@ async function route(req, res) {
         res.setHeader('Retry-After', String(env.partialRecheckSeconds));
         return json(res, 503, { streams: [], error: 'The search is not complete, try again later' });
       }
-      const seconds = recheckSeconds(streams);
-      return json(res, 200, { streams: withExpiry(streams, seconds) }, Math.min(600, seconds));
+      return json(res, 200, { streams: withExpiry(streams, recheckSeconds(streams)) });
     } catch (err) {
       // An error status makes AIOMetadata try again later; an empty list would be kept for a day.
       logThrottled('stream-error', 60000, 'warn', `stream ${type}/${id}: ${err.message}`);
@@ -246,6 +254,13 @@ export function createServer() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await initMedia();
+  loadMemos();
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.once(signal, () => {
+      saveMemos();
+      process.exit(0);
+    });
+  }
   checkRoutes();
   await startChannelIndex();
   markUnsubtitled().catch((err) => log.warn(`looking for trailers without subtitles: ${err.message}`));

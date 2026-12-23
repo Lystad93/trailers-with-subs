@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { env } from './env.js';
-import { Memo } from './memo.js';
+import { Memo, DiskMemo } from './memo.js';
 import { runYtdlp, runOnMain, noteRouteError, BOT_CHECK, botCheckHint } from './ytdlp.js';
 
 export const YT_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -48,7 +48,7 @@ let searchQueued = 0;
 let searchPausedUntil = 0;
 const SEARCH_GAP_MS = 1500;
 const BOT_PAUSE_MS = 30 * 60 * 1000;
-const searchMemo = new Memo({ max: 5000 });
+const searchMemo = new DiskMemo('searches', { max: 5000 }); // the costliest question to YouTube
 
 // yt-dlp's search has no country setting and ignores gl/hl in a search URL. YouTube takes the
 // country from its PREF cookie, so searches get a cookie file of their own with gl set (copied

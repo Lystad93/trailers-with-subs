@@ -230,10 +230,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const out = [...(config.first === 'sub' ? [...sub, ...nordic] : [...nordic, ...sub]), ...last];
   // The dub search was skipped or is still running: worth asking again soon.
   if (partial) out.partial = true;
-  for (const t of out) {
-    if (titleOf.size >= 20000) titleOf.delete(titleOf.keys().next().value);
-    titleOf.set(t.videoId, { type, id, config });
-  }
+  rememberTitle(out.map((t) => t.videoId), type, id, config);
   out.film = `${data.title}${data.year ? ` (${data.year})` : ''}`;
   return out;
 }
@@ -241,6 +238,13 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
 const SKIPPED = Symbol('search skipped');
 
 const titleOf = new Map(); // video id → the title it was last offered for
+
+export function rememberTitle(videos, type, id, config) {
+  for (const videoId of videos) {
+    if (titleOf.size >= 20000) titleOf.delete(titleOf.keys().next().value);
+    titleOf.set(videoId, { type, id, config });
+  }
+}
 
 /**
  * Another trailer of the title this video was offered for: { trailer, config }, or null. For a

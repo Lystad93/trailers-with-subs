@@ -147,7 +147,7 @@ test('an incomplete answer is asked about again soon, and its links still play',
   const { streams } = await res.json();
   assert.equal(streams.length, 1);
   const ttl = aioLifetime(streams);
-  assert.ok(ttl > 110 && ttl <= 120, `kept ${ttl}s`);
+  assert.ok(ttl > 50 && ttl <= 60, `kept ${ttl}s`);
   // 502: the signature is accepted and only the (missing) download fails.
   assert.equal((await fetch(streams[0].url)).status, 502);
 
@@ -159,7 +159,7 @@ test('an incomplete answer is asked about again soon, and its links still play',
 test('an incomplete answer without trailers is an error, not "no trailers" for a day', async () => {
   const res = await fetch(`${base}/stream/movie/tt0000501.json`);
   assert.equal(res.status, 503);
-  assert.equal(res.headers.get('retry-after'), '120');
+  assert.equal(res.headers.get('retry-after'), '60');
 });
 
 test('a trailer known to have no captions is not said to have Norwegian text', async () => {
@@ -261,7 +261,7 @@ test('while a title is looked up again, its last trailers are given at once', as
   const { streams } = await res.json();
   assert.equal(streams[0].title, first.streams[0].title);
   const ttl = aioLifetime(streams);
-  assert.ok(ttl > 110 && ttl <= 120, `kept ${ttl}s`);
+  assert.ok(ttl > 50 && ttl <= 60, `kept ${ttl}s`);
   slowTitle = 0;
 });
 
