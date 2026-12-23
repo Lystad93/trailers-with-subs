@@ -145,7 +145,7 @@ export async function runPrefetch({
     if (asked++ > 0) await sleep(gapMs);
 
     try {
-      const result = await subtitles(videoId, await loadInfo(videoId), config.auto);
+      const result = await subtitles(videoId, await loadInfo(videoId), config.auto, { patient: true });
       if (result.srt) {
         counts.fetched++;
         failuresInARow = 0;

@@ -528,10 +528,11 @@ async function loadNorwegianSubtitles(videoId, info, auto, deps) {
           let count;
           let how = `"${choice.key}", ${choice.kind}`;
           if (choice.translate) {
-            const cues = await translate(cleanCues(parseVtt(vtt || '')), undefined, info.title || '');
+            const run = { patient: deps.patient, models: new Set() };
+            const cues = await translate(cleanCues(parseVtt(vtt || '')), undefined, info.title || '', run);
             srt = cuesToSrt(cues);
             count = cues.length;
-            how += `, translated with ${deps.translateCues ? 'test translator' : translatorName()}`;
+            how += `, translated with ${deps.translateCues ? 'test translator' : translatorName(run.models)}`;
           } else {
             ({ srt, count } = vttToSrt(vtt || ''));
           }

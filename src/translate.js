@@ -11,8 +11,9 @@ export class TranslateError extends Error {
   }
 }
 
-export function translatorName() {
-  if (env.geminiKey) return `Gemini (${env.geminiModel})`;
+// used: the models that did the work, when that is known; otherwise the configured one is named.
+export function translatorName(used) {
+  if (env.geminiKey) return `Gemini (${used?.size ? [...used].join(', ') : env.geminiModel})`;
   if (env.libreUrl) return 'LibreTranslate';
   return null;
 }
@@ -97,7 +98,8 @@ const GEMINI_INSTRUCTIONS = [
 
 // "Thinking" makes a subtitle translation take 20 seconds instead of two, so ask for as little
 // as the model allows. Which setting a model takes differs: Gemini 3 and later want a level, 2.5
-// wants a budget, and some refuse both with HTTP 400. The first one a model accepts is remembered.
+// wants a budget, and some refuse both with HTTP 400. What a model
+// accepts or refuses is remembered, also when the request itself then fails (overloaded, too slow).
 const THINKING = [
   { name: 'minimal', config: { thinkingLevel: 'minimal' } },
   { name: 'off', config: { thinkingBudget: 0 } },
@@ -117,7 +119,9 @@ async function geminiRequest(model, body, fetchImpl, timeoutMs) {
       thinkingFor.set(model, i);
       return { data, thinking: THINKING[i].name };
     } catch (err) {
-      if (err.status !== 400 || i === THINKING.length - 1) throw err;
+      if (err.status !== 400 || i === THINKING.length - 1 || /api key|location/i.test(err.message)) throw err;
+      // Only a refusal that names thinking says something about the model rather than this request.
+      if (/thinking/i.test(err.message)) thinkingFor.set(model, i + 1);
       log.debug(`Gemini (${model}) refused thinking "${THINKING[i].name}": ${err.message}`);
     }
   }
@@ -164,7 +168,7 @@ function geminiModels() {
 
 const moveOn = (err) => err.timedOut || err.status === 404 || err.status === 429 || err.status >= 500;
 
-async function gemini(texts, fetchImpl, context) {
+async function gemini(texts, fetchImpl, context, { patient = false, models: used } = {}) {
   const prompt = (context ? `Trailer: ${context}\n` : '') + `Lines (${texts.length}):\n${JSON.stringify(texts)}`;
   const body = {
     systemInstruction: { parts: [{ text: GEMINI_INSTRUCTIONS }] },
@@ -176,14 +180,25 @@ async function gemini(texts, fetchImpl, context) {
     },
   };
   let lastError;
+  let patience = patient ? 1 : 0;
   // Two rounds: "overloaded" is often over a few seconds later.
   for (let round = 1; round <= 2; round++) {
     const models = geminiModels();
-    for (const [i, model] of models.entries()) {
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
       try {
-        return await geminiWith(model, texts, body, fetchImpl, env.geminiTimeoutMs * (i === 0 ? 1 : 2));
+        const translated = await geminiWith(model, texts, body, fetchImpl, env.geminiTimeoutMs * (i === 0 ? 1 : 2));
+        used?.add(model);
+        return translated;
       } catch (err) {
         if (!moveOn(err)) throw err;
+        // Nobody is waiting: give the best model a second chance before a lesser one takes over.
+        if (err.status >= 500 && model === env.geminiModel && patience-- > 0) {
+          log.info(`Gemini (${model}): ${err.message}; asking it once more`);
+          await new Promise((r) => setTimeout(r, env.geminiRetryMs));
+          i--;
+          continue;
+        }
         lastError = err;
         // Slow or unknown models are left alone for hours, overloaded ones for a few minutes.
         const rest = err.timedOut || err.status === 404 ? 6 * 60 * 60 * 1000 : 3 * 60 * 1000;
@@ -210,7 +225,8 @@ async function libre(texts, fetchImpl) {
   return Array.isArray(out) ? out : [out];
 }
 
-export async function translateTexts(texts, fetchImpl = fetch, context = '') {
+// run.patient: nobody is waiting for the result. run.models: a Set that gets the models used.
+export async function translateTexts(texts, fetchImpl = fetch, context = '', run = {}) {
   const engine = env.geminiKey ? gemini : env.libreUrl ? libre : null;
   if (!engine) throw new TranslateError('no translator configured');
   // A trailer is a few dozen lines: one request for Gemini keeps the whole context together.
@@ -218,7 +234,7 @@ export async function translateTexts(texts, fetchImpl = fetch, context = '') {
   const out = [];
   for (let i = 0; i < texts.length; i += size) {
     const batch = texts.slice(i, i + size);
-    const translated = await engine(batch, fetchImpl, context);
+    const translated = await engine(batch, fetchImpl, context, run);
     if (translated.length !== batch.length) throw new TranslateError('translator returned the wrong number of lines');
     out.push(...translated);
   }
@@ -226,9 +242,9 @@ export async function translateTexts(texts, fetchImpl = fetch, context = '') {
 }
 
 // Cues in any language → Norwegian cues, ready for cuesToSrt.
-export async function translateCues(cues, fetchImpl = fetch, context = '') {
+export async function translateCues(cues, fetchImpl = fetch, context = '', run = {}) {
   const merged = mergeForTranslation(cues);
   if (!merged.length) return [];
-  const translated = await translateTexts(merged.map((c) => c.text), fetchImpl, context);
+  const translated = await translateTexts(merged.map((c) => c.text), fetchImpl, context, run);
   return merged.map((c, i) => ({ start: c.start, end: c.end, lines: wrapText(translated[i] || c.text) }));
 }

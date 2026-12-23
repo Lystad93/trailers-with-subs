@@ -87,14 +87,14 @@ test('when the main model does not answer in time, the lighter model is used, an
   };
   assert.deepEqual(await translateTexts(['a'], fetchImpl), ['NO:a']);
   assert.deepEqual(await translateTexts(['b'], fetchImpl), ['NO:b']);
-  assert.deepEqual([...new Set(models)], ['gemini-test', 'gemini-flash-lite-latest']);
+  assert.deepEqual([...new Set(models)], ['gemini-test', 'gemini-3.6-flash']);
   assert.equal(models.filter((m) => m === 'gemini-test').length, 1, 'the slow model is not asked again');
 });
 
 test('overloaded models are passed over, and asked again a little later when all are', async () => {
   resetGeminiForTests();
   const asked = [];
-  let busy = new Set(['gemini-test', 'gemini-flash-lite-latest']);
+  let busy = new Set(['gemini-test', 'gemini-3.6-flash']);
   const fetchImpl = async (url, opts) => {
     const model = /models\/([^:]+):/.exec(String(url))[1];
     asked.push(model);
@@ -103,11 +103,11 @@ test('overloaded models are passed over, and asked again a little later when all
     return reply(lines.map((l) => `NO:${l}`));
   };
   assert.deepEqual(await translateTexts(['a'], fetchImpl), ['NO:a']);
-  assert.deepEqual(asked, ['gemini-test', 'gemini-flash-lite-latest', 'gemini-2.5-flash']);
+  assert.deepEqual(asked, ['gemini-test', 'gemini-3.6-flash', 'gemini-flash-lite-latest']);
   // The overloaded ones rest for a few minutes.
   asked.length = 0;
   assert.deepEqual(await translateTexts(['b'], fetchImpl), ['NO:b']);
-  assert.deepEqual(asked, ['gemini-2.5-flash']);
+  assert.deepEqual(asked, ['gemini-flash-lite-latest']);
 
   // Every model overloaded: a second round, a moment later, gets through.
   resetGeminiForTests();
@@ -116,6 +116,35 @@ test('overloaded models are passed over, and asked again a little later when all
   assert.deepEqual(await translateTexts(['c'], fetchImpl), ['NO:c']);
   assert.equal(asked.length, 5);
   resetGeminiForTests();
+});
+
+test('a refused thinking setting is remembered even when the model is overloaded', async () => {
+  resetGeminiForTests();
+  const levels = [];
+  const fetchImpl = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (!String(url).includes('gemini-test:')) return reply(['x']);
+    const config = body.generationConfig.thinkingConfig;
+    levels.push(config);
+    if (config?.thinkingLevel === 'minimal') return { ok: false, status: 400, json: async () => ({ error: { message: 'Thinking level MINIMAL is not supported for this model.' } }) };
+    return { ok: false, status: 503, json: async () => ({ error: { message: 'overloaded' } }) };
+  };
+  // Patient: the main model is asked again after a 503, without the refused setting.
+  const run = { patient: true, models: new Set() };
+  assert.deepEqual(await translateTexts(['a'], fetchImpl, '', run), ['x']);
+  assert.deepEqual(levels, [{ thinkingLevel: 'minimal' }, { thinkingBudget: 0 }, { thinkingBudget: 0 }]);
+  assert.equal(translatorName(run.models), 'Gemini (gemini-3.6-flash)');
+  resetGeminiForTests();
+});
+
+test('a rejected key is reported at once and says nothing about thinking', async () => {
+  resetGeminiForTests();
+  const bad = fakeGemini(() => ({ ok: false, status: 400, json: async () => ({ error: { message: 'API key not valid' } }) }));
+  await assert.rejects(translateTexts(['a'], bad.fetchImpl), /API key not valid/);
+  assert.equal(bad.calls.length, 1);
+  const ok = fakeGemini(() => reply(['x']));
+  await translateTexts(['a'], ok.fetchImpl);
+  assert.deepEqual(ok.calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'minimal' });
 });
 
 test('auto-caption fragments are merged into sentences before translating', () => {

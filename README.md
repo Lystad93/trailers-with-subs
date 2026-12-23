@@ -164,7 +164,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `SUB_FONT` / `SUB_FONT_SIZE` | `DejaVu Sans` / `18` | Burned-in subtitle style (the size is relative to a 288-line canvas) |
 | `GEMINI_API_KEY` | – | Translate subtitles with Google Gemini (key from aistudio.google.com; the same key AIOMetadata uses works). Strongly recommended on a VPS: YouTube rate limits its own translations for servers |
 | `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model for translation |
-| `GEMINI_FALLBACK_MODEL` / `GEMINI_TIMEOUT_MS` | `gemini-flash-lite-latest,gemini-2.5-flash,gemini-2.5-flash-lite` / `20000` | Models asked next, in order, when one has not answered in time or is overloaded (HTTP 429/503). A slow or unknown model is skipped for 6 hours, an overloaded one for 3 minutes |
+| `GEMINI_FALLBACK_MODEL` / `GEMINI_TIMEOUT_MS` | `gemini-3.6-flash,gemini-flash-lite-latest,gemini-3.5-flash-lite` / `20000` | Models asked next, in order, when one has not answered in time or is overloaded (HTTP 429/503). A slow or unknown model is skipped for 6 hours, an overloaded one for 3 minutes. When subtitles are fetched ahead of time, an overloaded main model is asked once more before the next one |
 | `SHORTS_CHECK` | `1` | `0` = do not ask YouTube which videos are Shorts |
 | `LIBRETRANSLATE_URL` / `LIBRETRANSLATE_API_KEY` | – | Or translate with a LibreTranslate server, e.g. `http://libretranslate:5000` |
 | `YTDLP_COOKIES` | – | Path to a cookies.txt, if YouTube asks you to sign in |
