@@ -26,7 +26,14 @@ if (only === -1) {
 }
 const profile = { mode: 'sub', q: 1080, codec: 'h264', subs: options.includes('burn') ? 'burn' : 'soft', auto: true };
 
-const work = 'selftest';
+// A folder for each run: start-up clears the folder it is given, and two may run at the same time.
+const runs = path.join(env.cacheDir, 'selftest');
+await fsp.mkdir(runs, { recursive: true });
+for (const name of await fsp.readdir(runs)) {
+  const old = await fsp.stat(path.join(runs, name)).then((s) => Date.now() - s.mtimeMs > 60 * 60 * 1000, () => false);
+  if (old) await fsp.rm(path.join(runs, name), { recursive: true, force: true }); // left by a run that was cut off
+}
+const work = path.relative(env.cacheDir, await fsp.mkdtemp(path.join(runs, 'run-')));
 await initMedia({ work });
 const workDir = await fsp.mkdtemp(path.join(env.cacheDir, work, 'build-'));
 console.log(`Translator: ${translatorName() || 'none (set GEMINI_API_KEY); YouTube\'s own translation is used'}`);
@@ -46,7 +53,7 @@ try {
   console.error(`\nFAILED: ${err.message}`);
   failed = true;
 } finally {
-  await fsp.rm(workDir, { recursive: true, force: true });
+  await fsp.rm(path.join(env.cacheDir, work), { recursive: true, force: true });
 }
 // A slow subtitle task may still be running in the background; don't wait for it.
 process.exit(failed ? 1 : 0);

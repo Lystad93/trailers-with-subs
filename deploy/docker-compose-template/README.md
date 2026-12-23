@@ -61,8 +61,10 @@ Check with `docker logs trailers-with-subs` after playing a trailer. If you see 
   `YTDLP_ARGS` cannot prevent that, and yt-dlp treats `socks5://` as `socks5h://`. Make the proxy use IPv4, in
   the environment of the `warp` container:
   ```yaml
-  GOST_ARGS: "-L :1080?dns=1.1.1.1&prefer=ipv4"
+  GOST_ARGS: "-L :1080?dns=1.1.1.1&prefer=ipv4&ttl=1s&retry=3"
   ```
+  `ttl=1s` and `retry=3` matter too: without them WARP's proxy tries one address for 5 seconds, and keeps to a
+  dead one for as long as the DNS answer lasts.
 - **Cookies:** export cookies (Netscape format) from a browser signed in to a throwaway Google
   account to `/opt/docker/data/trailers-with-subs/cookies.txt`, and set `YTDLP_COOKIES=/data/cookies.txt`.
   YouTube replaces the cookies of a session that stays open, and the exported ones then stop working. Sign in
