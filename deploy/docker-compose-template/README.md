@@ -56,8 +56,18 @@ Check with `docker logs trailers-with-subs` after playing a trailer. If you see 
 - **WARP:** add the `warp` profile and set `YTDLP_ARGS=--proxy http://warp:1080` in the app's `.env`.
   yt-dlp then fetches both the video info and the video itself through Cloudflare, so the
   IP-locked YouTube links stay valid.
+  If the addon's log says *Host unreachable* now and then, look for `dial tcp [2001:…]: i/o timeout` in
+  `docker logs warp`: WARP looks YouTube up itself and picks an IPv6 address that does not answer. `-4` in
+  `YTDLP_ARGS` cannot prevent that, and yt-dlp treats `socks5://` as `socks5h://`. Make the proxy use IPv4, in
+  the environment of the `warp` container:
+  ```yaml
+  GOST_ARGS: "-L :1080?dns=1.1.1.1&prefer=ipv4"
+  ```
 - **Cookies:** export cookies (Netscape format) from a browser signed in to a throwaway Google
   account to `/opt/docker/data/trailers-with-subs/cookies.txt`, and set `YTDLP_COOKIES=/data/cookies.txt`.
+  YouTube replaces the cookies of a session that stays open, and the exported ones then stop working. Sign in
+  in a private window, open `youtube.com/robots.txt` in the same tab, export, and close the window without
+  signing out. When the bot check comes back, export new ones.
 
 ## Tip: let AIOMetadata talk to the addon directly
 
