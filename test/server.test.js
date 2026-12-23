@@ -192,6 +192,20 @@ test('a trailer blocked in this country is replaced by the next one, also behind
   assert.equal((await fetch(before[0].url, { redirect: 'manual' })).status, 502);
 });
 
+test('a Norwegian trailer comes from YouTube or through the addon, whichever works', async () => {
+  const { markBlocked } = await import('../src/blocked.js');
+  const { buildStreams } = await import('../src/server.js');
+  const { normalizeConfig } = await import('../src/config.js');
+  const first = async (settings) => (await buildStreams('movie', 'tt1160419', normalizeConfig(settings), base))[0];
+  assert.equal((await first({})).ytId, 'NOduneNO001');
+  assert.match((await first({ ytno: false })).url, /NOduneNO001/);
+  await markBlocked('NOduneNO001', 'test'); // the server's country
+  assert.equal((await first({ ytno: false })).ytId, 'NOduneNO001');
+  await markBlocked('NOduneNO001', 'test', { viewer: true });
+  assert.match((await first({})).url, /n9xhJrPXop4/);
+  for (const viewer of [false, true]) await markBlocked('NOduneNO001', 'test over', { viewer, ms: -1 });
+});
+
 test('only links get an expiry, not YouTube ids', () => {
   assert.deepEqual(withExpiry([{ ytId: 'NOduneNO001' }, { url: 'http://a/b.mkv' }], 60, 1000000), [
     { ytId: 'NOduneNO001' },

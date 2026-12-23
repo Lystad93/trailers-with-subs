@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findTrailers, isDubCandidate, rankVideos } from '../src/trailers.js';
+import './tmp-cache.js';
+import { findTrailers, isDubCandidate, isSameTrailer, rankVideos } from '../src/trailers.js';
 import { normalizeConfig, encodeConfig, decodeConfig, makeProfile, parseProfile } from '../src/config.js';
 
 process.env.SHORTS_CHECK = '0';
@@ -246,7 +247,11 @@ test('the search and the Shorts check share one deadline and run side by side', 
     '/3/find/tt2096673': { movie_results: [{ id: 150540 }] },
     '/3/movie/150540': { title: 'Inside Out', original_language: 'en', genres: [{ id: 16 }, { id: 10751 }], videos: { results: [vid('INSIDEOUTen', 'en', 'Trailer', 'Official Trailer')] } },
   });
-  const slowSearch = () => new Promise((r) => setTimeout(() => r([]), 2000));
+  let searchStarted = null;
+  const slowSearch = () => {
+    searchStarted = Date.now();
+    return new Promise((r) => setTimeout(() => r([]), 2000));
+  };
   let shortsStarted = null;
   const slowShorts = async (ids, { budgetMs = 2000 } = {}) => {
     shortsStarted ??= Date.now();
@@ -258,7 +263,47 @@ test('the search and the Shorts check share one deadline and run side by side', 
     fetchImpl, search: slowSearch, shorts: slowShorts, channelTrailers: () => [], channelsReady: () => true, searchBudgetMs: 2000, deadline: Date.now() + 300,
   });
   assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`);
-  assert.ok(shortsStarted - t0 < 100, 'the Shorts check did not wait for the search');
+  assert.ok(shortsStarted - searchStarted < 100, 'the Shorts check did not wait for the search');
   assert.deepEqual(out.map((t) => t.videoId), ['INSIDEOUTen']);
   assert.equal(out.partial, true);
+});
+
+test('another upload must be of the same film and year', () => {
+  const film = { title: 'The Cycle', originalTitle: 'The Cycle', year: '2026' };
+  const ok = (title, duration = 120) => isSameTrailer({ title, duration }, film);
+  assert.ok(ok('THE CYCLE Official Trailer (2026)'));
+  assert.ok(ok('The Cycle | Trailer 2026 | Horror'));
+  assert.ok(!ok('The Cycle Official Trailer'), 'no year');
+  assert.ok(!ok('The Cycle Official Trailer (2009)'));
+  assert.ok(!ok('The Cycle of Life Trailer (2026)'));
+  assert.ok(!ok('The Cycle Trailer (2026) Reaction'));
+  assert.ok(!ok('The Cycle Trailer 2026', 5400));
+});
+
+test('when every trailer is blocked, another upload is found', async () => {
+  const { markBlocked } = await import('../src/blocked.js');
+  const { fetchImpl } = fakeTmdb({
+    '/3/find/tt0000777': { movie_results: [{ id: 777 }] },
+    '/3/movie/777': { title: 'The Cycle', original_language: 'en', release_date: '2026-10-01', genres: [{ id: 27 }], videos: { results: [vid('USAonly0001', 'en', 'Trailer', 'Official Trailer')] } },
+  });
+  let searches = 0;
+  const checked = [];
+  const options = {
+    fetchImpl, channelTrailers: () => [], channelsReady: () => true, shorts: async (ids) => new Map(ids.map((i) => [i, false])),
+    regions: async (ids) => {
+      checked.push(...ids);
+      if (ids.includes('upload00001')) await markBlocked('upload00001', 'test');
+      return true;
+    },
+    uploads: async () => (searches++, [{ id: 'upload00001', title: 'The Cycle Trailer 2026' }, { id: 'upload00002', title: 'The Cycle Trailer 2026' }]),
+  };
+  const config = normalizeConfig({ tmdb: 'kr', search: 'off' });
+  assert.deepEqual((await findTrailers('movie', 'tt0000777', config, options)).map((t) => t.videoId), ['USAonly0001']);
+  assert.equal(searches, 0);
+  await markBlocked('USAonly0001', 'test');
+  assert.deepEqual((await findTrailers('movie', 'tt0000777', config, options)).map((t) => t.videoId), ['upload00002']);
+  assert.equal(searches, 1);
+  // A search that is not done in time makes the answer incomplete instead of empty.
+  const late = await findTrailers('movie', 'tt0000777', config, { ...options, uploads: () => new Promise(() => {}), searchBudgetMs: 20 });
+  assert.equal(late.partial, true);
 });

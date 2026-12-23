@@ -36,6 +36,11 @@ export const env = {
   // Public URL of this addon (e.g. https://trailers.example.com). Derived from the request when empty.
   baseUrl: (process.env.BASE_URL || '').replace(/\/+$/, ''),
   tmdbKey: process.env.TMDB_API_KEY || '',
+  // Optional: lets the addon ask which countries a trailer can be watched in before offering it.
+  youtubeApiKey: (process.env.YOUTUBE_API_KEY || '').trim(),
+  // Direct YouTube links are opened from the viewer's country; what the addon downloads, from the server's.
+  viewerCountry: (process.env.VIEWER_COUNTRY || 'NO').trim().toUpperCase(),
+  serverCountry: (process.env.SERVER_COUNTRY || process.env.VIEWER_COUNTRY || 'NO').trim().toUpperCase(),
   cacheDir: path.resolve(process.env.CACHE_DIR || './data/cache'),
   cacheMaxBytes: num(process.env.CACHE_MAX_GB, 10) * 1024 ** 3,
   maxJobs: Math.max(1, num(process.env.MAX_JOBS, 2)),

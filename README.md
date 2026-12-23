@@ -151,6 +151,8 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `BASE_URL` | from the request | Public URL used in play links |
 | `PORT` | `7000` | |
 | `TMDB_API_KEY` | – | v3 key or v4 read token |
+| `YOUTUBE_API_KEY` | – | Free Google Cloud key with *YouTube Data API v3* enabled. Lets the addon see which countries a trailer can be watched in before it is offered; one request covers all of a title's trailers |
+| `VIEWER_COUNTRY` / `SERVER_COUNTRY` | `NO` / same as the viewer's | For the check above: direct YouTube links must work in the first, trailers the addon downloads in the second (two-letter codes). The server's country is where its main route to YouTube comes out: `curl -s https://www.cloudflare.com/cdn-cgi/trace` shows it as `loc=` |
 | `CACHE_DIR` | `/data/cache` | Finished trailers |
 | `CACHE_MAX_GB` | `10` | Least recently watched files are removed first |
 | `MAX_JOBS` | `2` | Trailers prepared at the same time |
@@ -261,8 +263,10 @@ has no link to carry the time and is kept for the full 24 hours.
   name for up to 24 hours.
 - **"This video is available in United States, Canada …"** in the logs. The trailer is limited to other
   countries than the server's. The addon remembers that for three days, offers the title's other trailers
-  instead, and sends a player that still has the old link to one of them. Only a title without another
-  trailer gives an error (502).
+  instead, and sends a player that still has the old link to one of them. When all of them
+  are blocked, it searches YouTube for another upload of the trailer with the same film name and year. Only when
+  there is none, the old link gives an error (502). With `YOUTUBE_API_KEY` the addon sees it beforehand, so nobody
+  has to run into it first.
 - **Subtitles are still missing on a later play, and you use Cloudflare.** Cloudflare caches `.mkv` files.
   Before 2.4.1 it could keep a trailer without subtitles for a day. After updating, purge the cache once
   (Cloudflare → Caching → Configuration → *Purge Everything*).

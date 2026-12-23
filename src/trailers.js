@@ -3,7 +3,8 @@ import { searchYoutube, SearchSkipped, YT_ID } from './youtube.js';
 import { log, logThrottled } from './env.js';
 import { findChannelTrailers, indexReady, normalizeTitle } from './channels.js';
 import { findShorts } from './shorts.js';
-import { isBlocked } from './blocked.js';
+import { isBlocked, isBlockedForViewer } from './blocked.js';
+import { checkRegions } from './regions.js';
 import { noSubs } from './nosubs.js';
 
 export { normalizeTitle };
@@ -32,6 +33,27 @@ const NORWEGIAN_HINT = /\b(norsk|norske|norwegian|norge|norway)\b/i;
 const OTHER_NORDIC = /\b(dansk|danish|svensk|swedish|suomi|finsk|finnish|islandsk|icelandic|swe|dk)\b/i;
 const JUNK = /\b(lyric|lyrics|sang|song|music video|musikkvideo|fan ?made|fan trailer|concept|reaction|review|anmeldelse|soundtrack|full movie|hele filmen|clip|klipp)\b/i;
 const TRAILERISH = /\b(trailer|teaser|traileren|treiler)\b/i;
+
+// What may follow the film's name in the title of a trailer upload.
+const AFTER_NAME = /^ (?:(?:official|trailer|teaser|final|first|new|main|international|exclusive|red band|hd|4k|movie|film|series|tv|season|us|uk|nordic|\d{4})(?= |$))/;
+
+/** Another upload of a film's own trailer: exactly this film and year, not a dub, a clip or a fan edit. */
+export function isSameTrailer(entry, { title, originalTitle, year }) {
+  const raw = entry.title || '';
+  if (!year || !TRAILERISH.test(raw) || JUNK.test(raw) || OTHER_NORDIC.test(raw)) return false;
+  if (entry.duration && (entry.duration < 30 || entry.duration > 300)) return false;
+  const norm = normalizeTitle(raw);
+  // Many films share a name, so the upload has to say the right year.
+  const named = [title, originalTitle].filter(Boolean).map(normalizeTitle).find((n) => n && norm.startsWith(n) && AFTER_NAME.test(norm.slice(n.length)));
+  if (!named) return false;
+  const years = norm.slice(named.length).match(/\b(?:19|20)\d{2}\b/g) || [];
+  return years.length > 0 && years.every((y) => Math.abs(Number(y) - Number(year)) <= 1);
+}
+
+async function searchUploads(data) {
+  const results = await searchYoutube(`${data.title} ${data.year} official trailer`.replace(/\s+/g, ' ').trim(), 8);
+  return results.filter((r) => isSameTrailer(r, data));
+}
 
 export function isDubCandidate(entry, titles) {
   const title = entry.title || '';
@@ -84,7 +106,7 @@ const NORDIC = {
 };
 const SHORT_HINT = /\b(vertical|shorts?)\b|#shorts/i;
 
-export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, shortsBudgetMs = 2000, deadline = Infinity, search = searchDubs, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts } = {}) {
+export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, shortsBudgetMs = 2000, deadline = Infinity, search = searchDubs, uploads = searchUploads, regions = checkRegions, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts } = {}) {
   // Time left before the answer must go out. The YouTube search and the Shorts check wait at
   // most this long; whatever they have not answered by then finishes in the background.
   const left = (ms) => Math.max(0, Math.min(ms, deadline - Date.now()));
@@ -94,19 +116,25 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const data = await getTitleData(target.tmdbType, target.tmdbId, key, fetchImpl);
   if (!data) return [];
 
-  const ranked = rankVideos((data.videos || []).filter((v) => !isBlocked(v?.key)));
+  let partial = false;
+  // Which of TMDB's videos can be watched here, when there is a key to ask with.
+  if (!(await regions(rankVideos(data.videos).slice(0, 20).map((v) => v.key), { budgetMs: left(1500) }))) partial = true;
+  // A Norwegian trailer needs nothing added, so it can come from YouTube directly or through the
+  // addon: one of the two is enough. One that gets subtitles has to be downloaded.
+  const unreachable = (v) => isBlocked(v) && isBlockedForViewer(v);
+  const reachable = (data.videos || []).filter((v) => !unreachable(v?.key));
+  const ranked = rankVideos(reachable.filter((v) => !isBlocked(v.key)));
   const isNo = (v) => NO_LANGS.has(v.iso_639_1);
-  const noVideos = config.no ? ranked.filter(isNo).slice(0, config.maxNo) : [];
+  const noVideos = config.no ? rankVideos(reachable).filter(isNo).slice(0, config.maxNo) : [];
   const norwegianFilm = NO_LANGS.has(data.originalLanguage);
 
   const family = data.genres.includes(ANIMATION) || data.genres.includes(FAMILY);
-  let partial = false;
   let no = [];
   let neighbours = []; // Danish, else Swedish
   if (config.no && config.kino) {
     // Norwegian distributors' own uploads come first: Norwegian text is already in the picture.
     for (const v of channelTrailers(data, { preferDubbed: family, nordic: config.nordic })) {
-      if (isBlocked(v.id)) continue;
+      if (unreachable(v.id)) continue;
       const name = `${v.title} (${v.channel})`;
       if (v.lang && v.lang !== 'no') {
         const n = NORDIC[v.lang];
@@ -132,6 +160,21 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     pool = pool
       .filter((v) => !no.some((n) => n.videoId === v.key))
       .map((v) => ({ videoId: v.key, mode: 'sub', label: subLabel(v.iso_639_1 ?? 'null'), name: v.name || 'Trailer' }));
+  }
+
+  // Every trailer is blocked here: look for another upload of it. This is rare, so it is done even
+  // when the search for Norwegian dubs is off.
+  if (config.sub && !norwegianFilm && !pool.length && (data.videos || []).some((v) => isBlocked(v?.key))) {
+    const job = uploads(data).catch((err) => {
+      log.debug(`no search for another upload for ${id}: ${err.message}`);
+      return null;
+    });
+    let timer;
+    const found = await Promise.race([job, new Promise((r) => (timer = setTimeout(() => r(null), left(searchBudgetMs))))]);
+    clearTimeout(timer);
+    if (!found) partial = true;
+    else if (found.length && !(await regions(found.map((r) => r.id), { budgetMs: left(1500) }))) partial = true;
+    pool = (found || []).filter((r) => !isBlocked(r.id)).map((r) => ({ videoId: r.id, mode: 'sub', label: subLabel('en'), name: r.title }));
   }
 
   // Start the Shorts check for what is already known while the YouTube search runs.
@@ -160,7 +203,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     if (results === null) partial = true;
     if (results === null) log.debug(`YouTube search for ${id} is still running; it will be cached for next time`);
     for (const r of results || []) {
-      if (!isBlocked(r.id) && !no.some((n) => n.videoId === r.id)) no.push({ videoId: r.id, mode: 'no', lang: 'no', label: noLabel(r.title, data), name: r.title });
+      if (!unreachable(r.id) && !no.some((n) => n.videoId === r.id)) no.push({ videoId: r.id, mode: 'no', lang: 'no', label: noLabel(r.title, data), name: r.title });
     }
   }
 
@@ -207,7 +250,7 @@ export async function findAlternative(videoId, mode, options) {
   const title = titleOf.get(videoId);
   if (!title) return null;
   const { type, id, config } = title;
-  const others = (await findTrailers(type, id, { ...config, search: 'off' }, options)).filter((t) => t.videoId !== videoId);
+  const others = (await findTrailers(type, id, { ...config, search: 'off' }, options)).filter((t) => t.videoId !== videoId && !isBlocked(t.videoId));
   const worth = (t) => (t.mode === mode ? 2 : 0) + (t.mode === 'sub' && noSubs(t.videoId, config.auto) ? 0 : 1);
   const [trailer] = others.sort((a, b) => worth(b) - worth(a));
   return trailer ? { trailer, config } : null;

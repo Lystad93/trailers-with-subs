@@ -7,7 +7,7 @@ import { decodeConfig, encodeConfig, makeProfile, parseProfile, DEFAULTS } from 
 import { findTrailers, findAlternative } from './trailers.js';
 import { initMedia, hasSubs, markUnsubtitled, sign, handlePlay } from './media.js';
 import { noSubs } from './nosubs.js';
-import { isBlocked } from './blocked.js';
+import { isBlocked, isBlockedForViewer } from './blocked.js';
 import { Memo } from './memo.js';
 import { YT_ID } from './youtube.js';
 import { routeStatus, checkRoutes } from './ytdlp.js';
@@ -65,7 +65,7 @@ const FLAG = { no: '🇳🇴', da: '🇩🇰', sv: '🇸🇪' };
 const TEXT = { ready: 'norsk tekst', none: 'uten tekst', unknown: 'norsk tekst hvis mulig' };
 const textOf = (videoId, auto) => (hasSubs(videoId, auto) ? 'ready' : noSubs(videoId, auto)?.none ? 'none' : 'unknown');
 // What an answer was based on; when it no longer holds, the answer is made again.
-const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'blocked' : textOf(v, auto)}`).join();
+const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'blocked' : textOf(v, auto)}${isBlockedForViewer(v) ? ' not direct' : ''}`).join();
 
 export async function buildStreams(type, id, config, origin, deps = {}) {
   const trailers = await findTrailers(type, id, config, { tmdbKey: env.tmdbKey, searchBudgetMs: env.searchBudgetMs, ...deps });
@@ -77,7 +77,8 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
     const text = t.mode === 'sub' ? textOf(t.videoId, config.auto) : null;
     const title = `${text ? t.label.replace('norsk tekst', TEXT[text]) : t.label} — ${t.name}`;
     const flag = FLAG[t.lang] || '🇳🇴';
-    if (t.mode === 'no' && config.ytno) {
+    const direct = !isBlockedForViewer(t.videoId);
+    if (t.mode === 'no' && direct && (config.ytno || isBlocked(t.videoId))) {
       // Nothing is added to a Norwegian trailer, so the player can fetch it from YouTube itself.
       streams.push({ name: `${flag} Trailer`, title, ytId: t.videoId });
       continue;
@@ -90,7 +91,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
       url,
       behaviorHints: { bingeGroup: `trailers-${t.mode}`, notWebReady: true },
     });
-    if (config.yt) streams.push({ name: 'YouTube', title: `${t.label.replace(' · norsk tekst', '')} — ${t.name} (YouTube)`, ytId: t.videoId });
+    if (config.yt && direct) streams.push({ name: 'YouTube', title: `${t.label.replace(' · norsk tekst', '')} — ${t.name} (YouTube)`, ytId: t.videoId });
   }
   // What was found, so the log shows which trailers a title was given.
   // One line per title with what was found; the full list at LOG_LEVEL=debug.
@@ -111,7 +112,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
 
 // Where a link to a blocked video is sent. Relative, so it works behind any address or path.
 async function alternative(videoId, profileStr, profile) {
-  const found = await findAlternative(videoId, profile.mode, { tmdbKey: env.tmdbKey, deadline: Date.now() + env.streamBudgetMs });
+  const found = await findAlternative(videoId, profile.mode, { tmdbKey: env.tmdbKey, searchBudgetMs: 12000, deadline: Date.now() + 15000 });
   if (!found) return null;
   const { trailer, config } = found;
   const next = trailer.mode === profile.mode ? profileStr : makeProfile(trailer.mode, config);

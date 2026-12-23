@@ -74,6 +74,7 @@ function spawnYtdlp(args, route, { timeoutMs = 60000, allowPartial = false } = {
       const detail = stderr.trim().split('\n').slice(-2).join(' ');
       const err = new Error(timedOut ? `yt-dlp timed out after ${timeoutMs / 1000}s ${detail}`.trim() : `yt-dlp exited ${code}: ${detail}`);
       err.timedOut = timedOut;
+      err.route = route;
       reject(err);
     });
   });
