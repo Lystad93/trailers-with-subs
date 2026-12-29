@@ -214,9 +214,11 @@ test('Apple in 4K with Norwegian subtitles goes before a Norwegian trailer, when
   };
   const order = (apple, config) => findTrailers('movie', 'tmdb:77', normalizeConfig({ search: 'off', kino: false, maxSub: 1, ...config }), { tmdbKey: 'k', fetchImpl: withNo, regions: async () => true, shorts: async (ids) => new Map(ids.map((id) => [id, false])), apple: async () => [{ videoId: 'apple-trailertwotrailer', name: 'T', lang: 'en', ...apple }] }).then((l) => l.map((t) => t.videoId.slice(0, 5)));
   const uhd = { q: 2160, codec: 'any' };
-  assert.deepEqual(await order({ text: 'no', uhd: true }, uhd), ['apple', 'NOtra']);
+  assert.deepEqual(await order({ text: 'no', uhd: true }, uhd), ['apple'], 'its text is sure, so the Norwegian one is not needed');
+  assert.deepEqual(await order({ text: null, uhd: true }, uhd), ['apple', 'NOtra'], 'its text is still to be made');
+  assert.deepEqual(await order({ text: 'no', uhd: true }, { ...uhd, first: 'no' }), ['NOtra', 'apple']);
   assert.deepEqual(await order({ text: 'no', uhd: true }, {}), ['NOtra', 'apple'], 'shown in 1080p');
-  assert.deepEqual(await order({ text: null, uhd: true }, uhd), ['NOtra', 'apple'], 'its text is not sure');
+  assert.deepEqual(await order({ text: 'no', uhd: false }, uhd), ['NOtra', 'apple']);
 });
 
 test('a film without an Apple id is found by name, when the year and the people fit', async () => {
@@ -254,8 +256,10 @@ test('one place goes to a 4K trailer from YouTube when 4K is asked for', async (
     return { ok: Boolean(body), status: body ? 200 : 404, json: async () => body };
   };
   const plex = async () => [{ videoId: 'plex-iva-1001', name: 'A' }, { videoId: 'plex-iva-1002', name: 'B' }];
-  const order = async (config) => (await findTrailers('movie', 'tmdb:78', normalizeConfig({ search: 'off', kino: false, ...config }), { tmdbKey: 'k', fetchImpl: web, regions: async () => true, shorts: async (ids) => new Map(ids.map((id) => [id, false])), apple: async () => [], plex, captions: () => true, down: () => false })).map((t) => t.videoId);
-  assert.deepEqual(await order({ q: 2160, codec: 'vp9' }), ['plex-iva-1001', 'UHDtrailer1']);
+  const order = async (config, over = {}) => (await findTrailers('movie', 'tmdb:78', normalizeConfig({ search: 'off', kino: false, ...config }), { tmdbKey: 'k', fetchImpl: web, regions: async () => true, shorts: async (ids) => new Map(ids.map((id) => [id, false])), apple: async () => [], plex, captions: () => true, down: () => false, ...over })).map((t) => t.videoId);
+  assert.deepEqual(await order({ q: 2160, codec: 'vp9' }), ['UHDtrailer1', 'plex-iva-1001']);
+  assert.deepEqual(await order({ q: 2160, codec: 'vp9' }, { down: () => true }), ['plex-iva-1001', 'UHDtrailer1'], 'YouTube refuses the server');
+  assert.deepEqual(await order({ q: 2160, codec: 'vp9', first: 'no' }), ['plex-iva-1001', 'UHDtrailer1']);
   assert.deepEqual(await order({}), ['plex-iva-1001', 'plex-iva-1002']);
   const same = [{ videoId: 'a', lang: 'en', seconds: 100 }, { videoId: 'b', lang: 'en', seconds: 100, uhd: true }, { videoId: 'c', lang: 'en', seconds: 100, uhd: true }];
   assert.deepEqual(withoutRepeats(same).map((t) => t.videoId), ['a', 'b']);
