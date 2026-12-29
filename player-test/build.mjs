@@ -18,21 +18,22 @@ const master = (subtitles) => [
   '#EXT-X-VERSION:7',
   '#EXT-X-INDEPENDENT-SEGMENTS',
   `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="en",NAME="English",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="2",URI="${AUDIO}"`,
-  ...(subtitles ? [`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",LANGUAGE="no",NAME="Norsk",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="${NORWEGIAN}"`] : []),
+  ...(subtitles ? [`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",LANGUAGE="no",NAME="Norsk",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="${subtitles}"`] : []),
   `#EXT-X-STREAM-INF:BANDWIDTH=16213975,AVERAGE-BANDWIDTH=9983084,CODECS="avc1.640028,mp4a.40.2",RESOLUTION=1918x802,FRAME-RATE=23.976,VIDEO-RANGE=SDR,CLOSED-CAPTIONS=NONE,AUDIO="a"${subtitles ? ',SUBTITLES="s"' : ''}`,
   VIDEO,
   '',
 ].join('\n');
 
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const time = (s) => `00:${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.000`;
-const cues = Array.from({ length: 31 }, (_, i) => `${time(i * 5)} --> ${time(i * 5 + 4)}\nDETTE ER DEN SEPARATE TEKSTFILEN (${i + 1})\n`);
+const cues = (text) => Array.from({ length: 31 }, (_, i) => `${time(i * 5)} --> ${time(i * 5 + 4)}\n${text} ${clock(i * 5)}\n`).join('\n');
 
 const id = 'subtest1';
 const preview = {
   id,
   type: 'movie',
   name: 'Subtitle test',
-  description: 'Play trailers 1, 2 and 3 and note whether Norwegian subtitles show.',
+  description: 'Play each trailer and note whether Norwegian subtitles show.',
 };
 const separate = { id: 'no', lang: 'nor', url: `${BASE}/separate.vtt` };
 const meta = {
@@ -41,13 +42,14 @@ const meta = {
     { title: '1: Separate subtitle file', url: `${BASE}/plain.m3u8`, subtitles: [separate] },
     { title: '2: Apple stream as it is', url: APPLE },
     { title: '3: Apple stream, Norwegian preselected', url: `${BASE}/norwegian.m3u8` },
+    { title: '4: Apple video with our own subtitles', url: `${BASE}/own.m3u8` },
   ],
 };
 const manifest = {
   id: 'no.lystad93.subtitle-test',
   version: '1.0.0',
   name: 'Subtitle test',
-  description: 'One made-up title whose trailers carry subtitles in three ways. Remove it after the test.',
+  description: 'One made-up title whose trailers carry subtitles in four ways. Remove it after the test.',
   types: ['movie'],
   idPrefixes: ['subtest'],
   resources: ['catalog', { name: 'meta', types: ['movie'], idPrefixes: ['subtest'] }],
@@ -63,5 +65,9 @@ write('manifest.json', manifest);
 write('catalog/movie/subtitle-test.json', { metas: [preview] });
 write(`meta/movie/${id}.json`, { meta });
 write('plain.m3u8', master(false));
-write('norwegian.m3u8', master(true));
-write('separate.vtt', `WEBVTT\n\n${cues.join('\n')}`);
+write('norwegian.m3u8', master(NORWEGIAN));
+write('separate.vtt', `WEBVTT\n\n${cues('SEPARAT TEKSTFIL')}`);
+// Apple's video starts at 10 s on its own clock, so ours has to say that its zero is there.
+write('own.vtt', `WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n${cues('VÅR EGEN TEKST')}`);
+write('own-subtitles.m3u8', ['#EXTM3U', '#EXT-X-TARGETDURATION:156', '#EXT-X-VERSION:4', '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXTINF:156.156,', `${BASE}/own.vtt`, '#EXT-X-ENDLIST', ''].join('\n'));
+write('own.m3u8', master(`${BASE}/own-subtitles.m3u8`));
