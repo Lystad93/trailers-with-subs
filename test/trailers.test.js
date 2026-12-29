@@ -330,7 +330,9 @@ test('a series is listed by season, the newest first, one of each before more of
     ['BEARseries1', null, 'Trailer'],
     ['BEARs1recap', '1', 'Oppsummering'],
   ]);
-  assert.deepEqual((await list({ maxSub: 4 })).map((t) => t[0]), ['BEARs2first', 'BEARs1first', 'BEARseries1', 'BEARs1recap']);
+  assert.deepEqual((await list({ maxSub: 4 })).map((t) => t[0]), ['BEARs2first', 'BEARs2secnd', 'BEARs1first', 'BEARseries1', 'BEARs2third', 'BEARs1recap'], 'the rest of the seasons and the recap below, not counted');
+  assert.deepEqual((await list({ maxSub: 1 })).map((t) => t[0]), ['BEARs2first', 'BEARs2secnd', 'BEARs2third', 'BEARs1first', 'BEARs1recap']);
+  assert.deepEqual(await list({ maxSub: 0 }), []);
   assert.equal(calls.length, 2, 'all seasons in one more request');
 });
 

@@ -27,8 +27,8 @@ export function fullPerSeason(list, isFull) {
 export const bySeason = (a, b) => Number(Boolean(a.recap)) - Number(Boolean(b.recap)) || (b.season ?? -1) - (a.season ?? -1);
 
 /**
- * Puts what is listed first in the list, at most `max`: the ones in `first`, then one trailer of every season and a
- * recap, then the others. A new season alone can have ten.
+ * Puts what is listed first in the list, at most `max`: the ones in `first`, then one trailer of every season, then
+ * the others. A new season alone can have ten.
  */
 export function onePerSeason(list, max, first = []) {
   const picked = new Set(first.filter(Boolean));
