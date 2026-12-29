@@ -87,7 +87,7 @@ test('finds Norwegian dub and English trailers for a movie', async () => {
     ];
   };
   const deps = { fetchImpl, search, channelTrailers, channelsReady: () => true };
-  const out = await findTrailers('movie', 'tt2953050', normalizeConfig({ tmdb: 'k', maxNo: 4 }), deps);
+  const out = await findTrailers('movie', 'tt2953050', normalizeConfig({ tmdb: 'k', maxNo: 4, maxSub: 2 }), deps);
   assert.equal(searched, 0, 'no YouTube search when a Norwegian trailer is already known');
   assert.deepEqual(
     out.map((t) => [t.videoId, t.mode, t.label]),
@@ -104,7 +104,7 @@ test('finds Norwegian dub and English trailers for a movie', async () => {
   assert.equal(out.partial, undefined);
 
   // With the channels turned off, TMDB's Norwegian trailer is still listed.
-  const noKino = await findTrailers('movie', 'tt2953050', normalizeConfig({ tmdb: 'k', kino: false }), deps);
+  const noKino = await findTrailers('movie', 'tt2953050', normalizeConfig({ tmdb: 'k', kino: false, maxSub: 2 }), deps);
   assert.deepEqual(noKino.map((t) => t.videoId), ['NOnorsk0001', 'ENtrailer01', 'ENtrailer02']);
 
   const subFirst = await findTrailers('movie', 'tt2953050', normalizeConfig({ tmdb: 'k', first: 'sub', no: false, maxSub: 1 }), deps);

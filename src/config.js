@@ -1,4 +1,5 @@
-// Per-user settings travel in the manifest URL as base64url JSON, the usual Stremio addon convention.
+// Per-user settings travel in the manifest URL as base64url JSON, the usual Stremio addon convention. A URL holds
+// only what differs from these defaults, so a change here reaches everyone who did not choose otherwise.
 
 export const DEFAULTS = Object.freeze({
   tmdb: '', // TMDB API key (v3) or read access token (v4); falls back to the server's TMDB_API_KEY
@@ -6,17 +7,17 @@ export const DEFAULTS = Object.freeze({
   kino: true, // use the YouTube channels of Norwegian distributors and cinemas (Norwegian text or voices in the picture)
   nordic: true, // Danish, else Swedish, cinema trailers when there is no Norwegian one
   sub: true, // list English/original-language trailers with Norwegian subtitles
-  maxNo: 2, // at most this many Norwegian trailers
-  maxSub: 2, // at most this many subtitled trailers
+  maxNo: 8, // at most this many Norwegian trailers
+  maxSub: 8, // at most this many subtitled trailers
   subs: 'soft', // soft (a subtitle track, no re-encode: fast) | burn (burned into the picture: slow, works in every player)
   auto: true, // allow YouTube's auto-translated / auto-generated Norwegian subtitles
   search: 'family', // off | family | all: search YouTube for Norwegian dubs TMDB does not know
-  q: 1080, // max height: 720 | 1080 | 1440 | 2160
-  codec: 'h264', // h264 (plays everywhere, max 1080p on YouTube) | vp9 (VP9 up to 4K, never AV1) | any (best VP9/AV1, up to 4K)
+  q: 2160, // max height: 720 | 1080 | 1440 | 2160
+  codec: 'any', // h264 (plays everywhere, max 1080p on YouTube) | vp9 (VP9 up to 4K, never AV1) | any (the same, but AV1 rather than less than 1080p)
   first: 'uhd', // what comes first: uhd (a 4K trailer that gets Norwegian subtitles, then Norwegian trailers) | no | sub
   applestream: true, // Apple TV trailers as a playlist: the player fetches the picture from Apple, only the text comes from here
   ytno: true, // Norwegian trailers as plain YouTube ids: the app plays them straight from YouTube, nothing is downloaded
-  ytorder: false, // for AIOStreams: write those YouTube links so that it does not move them below the addon's own
+  ytorder: true, // for AIOStreams: write those YouTube links so that it does not move them below the addon's own
   yt: false, // also list plain YouTube entries (Stremio's YouTube player, no added subtitles)
 });
 

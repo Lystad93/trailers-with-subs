@@ -82,7 +82,7 @@
         <select id="codec">
           <option value="h264">H.264: plays everywhere (YouTube has it up to 1080p)</option>
           <option value="vp9">VP9, up to 4K, never AV1 (NVIDIA Shield and other players without AV1)</option>
-          <option value="any">Best available: VP9/AV1, up to 4K</option>
+          <option value="any">Best available: VP9 up to 4K, AV1 only when there is no other in 1080p</option>
         </select>
       </label>
     </div>
@@ -102,6 +102,7 @@
   <section>
     <h2>Use it in AIOMetadata</h2>
     <div class="field out"><input type="text" id="url" readonly><button id="copy" type="button">Copy</button></div>
+    <p><small>The URL holds only what you changed from the defaults. With the defaults it is just the address, and stays the same after updates.</small></p>
     <ol>
       <li>Open your AIOMetadata <i>/configure</i> page.</li>
       <li>Under <b>Trailers</b>, set the source to <b>A trailer addon</b>.</li>
