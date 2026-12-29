@@ -11,6 +11,7 @@ import { noSubs } from './nosubs.js';
 import { isBlocked, isBlockedForViewer } from './blocked.js';
 import { Memo, DiskMemo, loadMemos, saveMemos } from './memo.js';
 import { YT_ID } from './youtube.js';
+import { isApple } from './apple.js';
 import { routeStatus, checkRoutes } from './ytdlp.js';
 import { startPrefetch, prefetchStatus } from './prefetch.js';
 import { startChannelIndex, indexStatus } from './channels.js';
@@ -87,7 +88,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
   streams.videos = trailers.map((t) => t.videoId);
   streams.state = stateOf(streams.videos, config.auto);
   for (const t of trailers) {
-    const text = t.mode === 'sub' ? textOf(t.videoId, config.auto) : null;
+    const text = t.mode !== 'sub' ? null : t.texted ? 'ready' : textOf(t.videoId, config.auto);
     if (text === 'unknown') streams.open = true;
     const title = `${text ? t.label.replace('norsk tekst', TEXT[text]) : t.label} — ${t.name}`;
     const flag = FLAG[t.lang] || '🇳🇴';
@@ -105,7 +106,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
       url,
       behaviorHints: { bingeGroup: `trailers-${t.mode}`, notWebReady: true },
     });
-    if (config.yt && direct) streams.push({ name: 'YouTube', title: `${t.label.replace(' · norsk tekst', '')} — ${t.name} (YouTube)`, ytId: t.videoId });
+    if (config.yt && direct && !isApple(t.videoId)) streams.push({ name: 'YouTube', title: `${t.label.replace(' · norsk tekst', '')} — ${t.name} (YouTube)`, ytId: t.videoId });
   }
   // What was found, so the log shows which trailers a title was given.
   // One line per title with what was found; the full list at LOG_LEVEL=debug.
@@ -117,7 +118,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
   const nordic = [list('no', 'Norwegian'), list('da', 'Danish'), list('sv', 'Swedish')].filter(Boolean);
   const summary = [
     ...(nordic.length ? nordic : ['no Nordic trailer']),
-    `${subbed.length} with translated subtitles${subbed.some((t) => t.short) ? ' (a Short, nothing else exists)' : ''}`,
+    `${subbed.length} with added subtitles${subbed.some((t) => t.short) ? ' (a Short, nothing else exists)' : ''}${subbed.some((t) => isApple(t.videoId)) ? `, ${subbed.filter((t) => isApple(t.videoId)).length} of them from Apple TV` : ''}`,
   ].join(' · ');
   log.info(`${trailers.film || `${type}/${id}`} (${id}): ${trailers.length ? summary : 'no trailers'}`);
   log.debug(streams.map((st, i) => `  ${i + 1}. ${st.title} [${st.ytId ? `YouTube ${st.ytId}` : 'served by the addon'}]`).join('\n'));
@@ -155,7 +156,7 @@ async function route(req, res) {
     const [, videoId, profileStr, sigFile] = parts;
     const sig = sigFile.replace(/\.(mkv|mp4)$/, ''); // .mp4 links from before 2.0 may still be cached
     const profile = parseProfile(profileStr);
-    if (!YT_ID.test(videoId) || !profile || sig !== sign(videoId, profileStr)) {
+    if (!(YT_ID.test(videoId) || isApple(videoId)) || !profile || sig !== sign(videoId, profileStr)) {
       res.writeHead(403, { 'Content-Type': 'text/plain' });
       return res.end('Bad or unsigned trailer link');
     }

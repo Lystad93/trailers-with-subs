@@ -1,5 +1,6 @@
 // Builds one trailer from the command line and says what happened and how long each step took:
 //   node src/selftest.js <YouTube id or link> [burn] [route=main|1|2…]
+//   node src/selftest.js <IMDb id>   (the title's first Apple TV trailer; YouTube is not used)
 // route tries just that route to YouTube (see YTDLP_FALLBACK_1_PROXY); without it, the first that works.
 // In Docker: docker exec trailers-with-subs node src/selftest.js <id>
 import { spawnSync } from 'node:child_process';
@@ -8,13 +9,15 @@ import path from 'node:path';
 import { env } from './env.js';
 import { buildVideo, initMedia } from './media.js';
 import { getInfo } from './youtube.js';
+import { findAppleTrailers } from './apple.js';
 import { baseArgs, routeNumber, routeStatus } from './ytdlp.js';
 import { translatorName } from './translate.js';
 
 const arg = process.argv[2] || '';
-const videoId = /(?:v=|youtu\.be\/|^)([A-Za-z0-9_-]{11})(?:[&?].*)?$/.exec(arg)?.[1];
-if (!videoId) {
-  console.error('Usage: node src/selftest.js <YouTube id or link> [burn] [route=main|1|2…]');
+const imdb = /^tt\d+$/.test(arg) ? arg : null;
+let videoId = /(?:v=|youtu\.be\/|^)([A-Za-z0-9_-]{11})(?:[&?].*)?$/.exec(arg)?.[1];
+if (!videoId && !imdb) {
+  console.error('Usage: node src/selftest.js <YouTube id or link, or IMDb id for Apple TV> [burn] [route=main|1|2…]');
   process.exit(2);
 }
 const options = process.argv.slice(3);
@@ -37,7 +40,17 @@ const work = path.relative(env.cacheDir, await fsp.mkdtemp(path.join(runs, 'run-
 await initMedia({ work });
 const workDir = await fsp.mkdtemp(path.join(env.cacheDir, work, 'build-'));
 console.log(`Translator: ${translatorName() || 'none (set GEMINI_API_KEY); YouTube\'s own translation is used'}`);
-const shown = only === undefined ? routeStatus().map((r, i) => i) : [only];
+if (imdb) {
+  const started = Date.now();
+  const found = await findAppleTrailers({ imdb }, { translate: Boolean(translatorName()) }).catch((err) => {
+    console.error(`\nFAILED: ${err.message}`);
+    process.exit(1);
+  });
+  console.log(`Apple TV: ${found.map((t) => `${t.name} (${t.text === 'no' ? 'Norwegian subtitles' : 'English subtitles, to be translated'})`).join('; ') || 'no usable trailer, YouTube is used for this title'} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+  if (!found.length) process.exit(1);
+  videoId = found[0].videoId;
+}
+const shown = imdb ? [] : only === undefined ? routeStatus().map((r, i) => i) : [only];
 for (const i of shown) console.log(`Route "${routeStatus()[i].name}": ${baseArgs(i).slice(2).map((a) => a.replace(/\/\/[^/@]*@/, '//***@') || '""').join(' ')}`);
 let failed = false;
 try {

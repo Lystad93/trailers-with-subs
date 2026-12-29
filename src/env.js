@@ -41,6 +41,8 @@ export const env = {
   // Direct YouTube links are opened from the viewer's country; what the addon downloads, from the server's.
   viewerCountry: (process.env.VIEWER_COUNTRY || 'NO').trim().toUpperCase(),
   serverCountry: (process.env.SERVER_COUNTRY || process.env.VIEWER_COUNTRY || 'NO').trim().toUpperCase(),
+  // Apple TV's trailers, ahead of the English YouTube ones.
+  appleTrailers: process.env.APPLE_TRAILERS !== '0',
   cacheDir: path.resolve(process.env.CACHE_DIR || './data/cache'),
   cacheMaxBytes: num(process.env.CACHE_MAX_GB, 10) * 1024 ** 3,
   maxJobs: Math.max(1, num(process.env.MAX_JOBS, 2)),
