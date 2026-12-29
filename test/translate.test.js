@@ -245,3 +245,31 @@ test('the lighter model goes first while someone waits, the main one ahead of ti
   assert.deepEqual(asked, ['gemini-light', 'gemini-test']);
   env.geminiFastModel = before;
 });
+
+test('two light models are asked at once, so one that is overloaded costs no time', async () => {
+  resetGeminiForTests();
+  const before = [env.geminiFastModel, env.geminiHedgeMs];
+  [env.geminiFastModel, env.geminiHedgeMs] = ['light-a,light-b', 5000];
+  const asked = [];
+  const fetchImpl = (url, opts) => {
+    const model = /models\/([^:]+):/.exec(String(url))[1];
+    asked.push(model);
+    if (model === 'light-b') return Promise.resolve(reply(['x']));
+    return new Promise((_, reject) => opts.signal.addEventListener('abort', () => reject(opts.signal.reason)));
+  };
+  const run = { models: new Set() };
+  assert.deepEqual(await translateTexts(['a'], fetchImpl, '', run), ['x']);
+  assert.deepEqual(asked, ['light-a', 'light-b']);
+  assert.deepEqual([...run.models], ['light-b']);
+  [env.geminiFastModel, env.geminiHedgeMs] = before;
+});
+
+test('gemini-flash-latest is not asked for minimal thinking, which it refuses', async () => {
+  resetGeminiForTests();
+  const before = env.geminiModel;
+  env.geminiModel = 'gemini-flash-latest';
+  const { fetchImpl, calls } = fakeGemini((lines) => reply(lines));
+  await translateTexts(['a'], fetchImpl);
+  assert.deepEqual(calls.map((c) => c.body.generationConfig.thinkingConfig), [{ thinkingLevel: 'low' }]);
+  env.geminiModel = before;
+});

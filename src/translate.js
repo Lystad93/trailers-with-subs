@@ -109,11 +109,13 @@ const THINKING = [
   { name: 'model default', config: null },
 ];
 const thinkingFor = new Map(); // model → index into THINKING
+// These are known to refuse "minimal", so asking would only cost time.
+const firstThinking = (model) => (/^gemini-(?:flash-latest|pro-latest|3\.[89]|[4-9])/.test(model) ? 1 : 0);
 
 async function geminiRequest(model, body, fetchImpl, timeoutMs, signal) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const headers = { 'x-goog-api-key': env.geminiKey };
-  for (let i = thinkingFor.get(model) ?? 0; ; i++) {
+  for (let i = thinkingFor.get(model) ?? firstThinking(model); ; i++) {
     const { config } = THINKING[i];
     const request = config ? { ...body, generationConfig: { ...body.generationConfig, thinkingConfig: config } } : body;
     try {
@@ -161,9 +163,10 @@ async function geminiWith(model, texts, body, fetchImpl, timeoutMs, signal) {
 // while, so the next trailer goes straight to a model that answers.
 const resting = new Map(); // model → until
 
-// fast: someone is waiting, so the lighter model goes first.
+// fast: someone is waiting, so the lighter models go first.
+const fastModels = () => env.geminiFastModel.split(',').map((m) => m.trim()).filter(Boolean);
 function geminiModels(fast) {
-  const all = [fast ? env.geminiFastModel : '', env.geminiModel, ...env.geminiFallbackModel.split(',')].map((m) => m.trim()).filter(Boolean);
+  const all = [...(fast ? fastModels() : []), env.geminiModel, ...env.geminiFallbackModel.split(',')].map((m) => m.trim()).filter(Boolean);
   const models = [...new Set(all)];
   const now = Date.now();
   const awake = models.filter((m) => !(resting.get(m) > now));
@@ -176,9 +179,9 @@ function rest(model, err) {
   resting.set(model, Date.now() + (err.timedOut || err.status === 404 ? 6 * 60 * 60 * 1000 : 3 * 60 * 1000));
 }
 
-// Someone is waiting: ask the best model, the next one too when no answer has come within
-// geminiHedgeMs or it failed, and so on. The first good answer is used and the others are dropped.
-function firstAnswer(models, ask, failed) {
+// Someone is waiting: ask the first `together` models at once, the next one too when no answer has
+// come within geminiHedgeMs or one failed, and so on. The first good answer is used and the others are dropped.
+function firstAnswer(models, together, ask, failed) {
   return new Promise((resolve, reject) => {
     const dropped = new AbortController();
     let next = 0;
@@ -208,7 +211,8 @@ function firstAnswer(models, ask, failed) {
       );
       if (next < models.length) timer = setTimeout(start, env.geminiHedgeMs);
     };
-    start();
+    do start();
+    while (next < Math.min(together, models.length));
   });
 }
 
@@ -236,6 +240,7 @@ async function gemini(texts, fetchImpl, context, { patient = false, models: used
       try {
         const { model, lines } = await firstAnswer(
           models,
+          models.filter((m) => fastModels().includes(m)).length,
           (m, signal) => geminiWith(m, texts, body, fetchImpl, env.geminiTimeoutMs, signal),
           (m, err) => {
             if (err.badReply) confused.add(m);
