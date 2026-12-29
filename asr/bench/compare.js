@@ -2,6 +2,7 @@
 //   node asr/bench/compare.js [folder]
 // Looks for the trailers itself (the PREFETCH_LISTS titles, then what is popular on TMDB) and keeps
 // audio and captions in the folder, so a second run asks YouTube for nothing.
+import { dir } from './folder.js';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +15,6 @@ const WANTED = 10;
 const MAX_LOOKUPS = 45;
 const GAP_MS = 8000; // YouTube blocks servers that ask too fast
 const MIN_WORDS = 40;
-const dir = path.resolve(process.argv[2] || path.join(env.cacheDir, '..', 'captions-bench'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function saved() {
@@ -43,7 +43,7 @@ async function collect() {
   const { runYtdlp, BOT_CHECK } = await import('../../src/ytdlp.js');
   const config = settingsFrom(env.prefetchManifest) || settingsFrom('');
   if (!config.tmdb && !env.tmdbKey) throw new Error('no TMDB key in the container’s settings, so no trailers can be looked up');
-  await fsp.mkdir(dir, { recursive: true });
+  await fsp.mkdir(env.cacheDir, { recursive: true });
   const have = new Set(await saved());
   const seen = new Set(have);
   let lookups = 0;

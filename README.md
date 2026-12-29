@@ -181,6 +181,8 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `PREFETCH_MANIFEST` | – | The manifest URL you gave AIOMetadata, so the same trailers are prepared. Only needed when you changed the settings, or when your TMDB key is in that URL |
 | `PREFETCH_HOURS` | `6` | Hours between the rounds. The first starts two minutes after start-up |
 | `PREFETCH_MAX` / `PREFETCH_GAP_SECONDS` | `60` / `15` | Most trailers asked about per round, and the pause between them |
+| `CAPTIONS_ENGINE` | `off` | Speech recognition for trailers without any captions: `tinyasr` or `whisper`. See [Captions for trailers without any](#captions-for-trailers-without-any) |
+| `CAPTIONS_THREADS` / `CAPTIONS_TIMEOUT_SECONDS` | `2` / `600` | CPU threads for it, and the longest one trailer may take. Only one trailer is listened to at a time |
 | `SEARCH_BUDGET_MS` | `2500` | How long a trailer lookup waits for the YouTube search, within `STREAM_BUDGET_MS` |
 | `SEARCH_QUEUE_MAX` | `5` | YouTube searches allowed to wait in line; more are skipped and retried later |
 | `SEARCH_REGION` / `SEARCH_LANG` | `NO` / `no` | The dub search asks YouTube as from Norway, in Norwegian, so Norwegian uploads rank higher. Empty = YouTube's default (the server's country, English) |
@@ -207,6 +209,19 @@ new round before it is due. The addon asks about one at a time and
 ends the round when YouTube answers with a bot check or a rate limit, or when three in a row fail. The
 log has one `prefetch:` line per round, and `/health` shows the last one. To turn it off, empty
 `PREFETCH_LISTS` and restart.
+
+## Captions for trailers without any
+
+Some trailers have neither subtitles nor automatic captions on YouTube. The addon can listen to those itself and have Gemini (or LibreTranslate) translate what was said. Voice detection comes first, so music does not turn into made-up text. Gemini gets the title, plot and cast from TMDB, because misheard words are mostly names; the times come from the recognizer and are not changed. It is for English trailers only, one at a time, on two CPU threads. The first play usually starts without text, and the next one has it; titles on `PREFETCH_LISTS` have it before that.
+
+Two recognizers are supported: [TinyASR](https://github.com/dkaraush/tinyasr) (Apache 2.0, 33 MB model) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT, 466 MB `small.en` model). **The image does not contain either yet**, so `CAPTIONS_ENGINE` stays `off` until one has been chosen. To compare them on your own server, on 10 trailers with English captions made by a person:
+
+```bash
+docker build -t captions-bench -f asr/bench/Dockerfile "https://github.com/Lystad93/trailers-with-subs.git#claude/project-thread-9lag2b"
+docker exec trailers-with-subs env | docker run --rm --cpus 2 --env-file /dev/stdin --volumes-from trailers-with-subs --network container:trailers-with-subs captions-bench
+```
+
+It uses the running addon's settings, cookies and routes to YouTube, waits 8 seconds between trailers, and changes nothing in the addon. Audio, captions and the recognized text (`texts.md`) are kept in `/data/captions-bench`, so a second run asks YouTube for nothing. Delete that folder and the `captions-bench` image afterwards.
 
 ## Fallback routes to YouTube
 
