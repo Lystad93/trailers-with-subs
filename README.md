@@ -26,6 +26,8 @@ YouTube trailers are fetched in the **best quality YouTube has**: separate video
 
 ## Why the subtitles are inside the video
 
+*(YouTube and Plex trailers. Apple's are played without a file: see [Apple TV](#apple-tv).)*
+
 AIOMetadata keeps only a trailer's `title` and its `url` (or YouTube id). Any subtitle
 list an addon sends is dropped, and a player's YouTube playback cannot be told to show
 Norwegian captions. So the addon serves the video itself:
@@ -72,13 +74,12 @@ Add channels of your own with `CHANNELS_EXTRA` (channel ids or @handles, comma s
 Wikidata links IMDb ids to Apple TV pages; the addon fetches that list once a day. The page lists the title's
 trailers, and the addon reads each one's playlist and looks at its subtitle tracks:
 
-1. Norwegian (`nb` or `no`): that track goes into the MKV as it is. No translation.
+1. Norwegian (`nb` or `no`): that track is used as it is. No translation.
 2. Only English: it is translated like YouTube's, when a translator is set up.
 3. Neither: the title uses YouTube as before.
 
 The picture is H.264 up to 1080p with stereo AAC sound; with *Video codec* set to `vp9` or `any` and a higher
-resolution, Apple's 4K HEVC (SDR) is used. Files are larger than YouTube's: about 10 Mbit/s in 1080p, so
-around 200 MB for a trailer. Spots under 45 seconds and featurettes are left out, and teasers when there is a full trailer.
+resolution, Apple's 4K HEVC (SDR) is used. Spots under 45 seconds and featurettes are left out, and teasers when there is a full trailer.
 Apple TV needs no account, cookies or proxy. Encrypted playlists are refused. When a trailer fails, the player is sent to
 the title's next one, and that Apple trailer is not listed for an hour. When Apple refuses or fails
 repeatedly, it is not asked for 10 minutes and YouTube is used.
@@ -86,7 +87,15 @@ repeatedly, it is not asked for 10 minutes and YouTube is used.
 In practice this helps with Apple's own films and series. Of 15 titles checked in December 2026, all five Apple
 originals had Norwegian subtitles, and none of the others had any.
 
-Test it on your server, without using YouTube:
+**Nothing is downloaded to the server.** The link is a small HLS playlist (`/play/….m3u8`) that names one picture and
+one sound at Apple, and Norwegian subtitles that the addon serves itself, so they are the only choice and come on by
+default. The player fetches the video from Apple: about 10 Mbit/s in 1080p and 20 Mbit/s in 4K, without filling the
+server's disk or using its bandwidth. If the subtitles are not ready within `SUB_WAIT_MS`, the trailer starts without
+them and the next play has them. Tried in the AIOStreams apps for Android TV and macOS; other players are not tested. Turn
+*Play Apple TV trailers straight from Apple* off, or choose burned-in subtitles, to get an MKV from the server instead
+(around 200 MB for a trailer in 1080p, 400 MB in 4K).
+
+Test it on your server, without using YouTube (add `4k` for the 4K picture, or `mkv` to build a file):
 
 ```bash
 docker exec -u node trailers-with-subs node src/selftest.js tt11280740
@@ -198,6 +207,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | Allow YouTube's translated / auto subtitles | on | Off = only Norwegian subtitles made by a person |
 | Max resolution | 1080 | 480 to 2160 |
 | Video codec | H.264 | `h264` plays everywhere (YouTube has it up to 1080p); `vp9` = VP9 up to 4K and never AV1, for players without an AV1 decoder such as the NVIDIA Shield; `any` = best VP9/AV1 up to 4K |
+| Play Apple TV trailers straight from Apple | on | A playlist instead of a file on the server, see [Apple TV](#apple-tv). Off = an MKV |
 | Also list the plain YouTube video | off | Plays in Stremio's YouTube player, without the added subtitles |
 
 ## Server environment

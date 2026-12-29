@@ -1,6 +1,7 @@
 // Builds one trailer from the command line and says what happened and how long each step took:
 //   node src/selftest.js <YouTube id or link> [burn] [route=main|1|2…]
-//   node src/selftest.js <IMDb id>   [plex]  (the title's first Apple TV or Plex trailer; YouTube is not used)
+//   node src/selftest.js <IMDb id>   [plex|mkv]  (the title's first Apple TV or Plex trailer; YouTube is not used)
+// An Apple TV trailer is checked the way it is played, straight from Apple; with mkv a file is built of it.
 // route tries just that route to YouTube (see YTDLP_FALLBACK_1_PROXY); without it, the first that works.
 // In Docker: docker exec trailers-with-subs node src/selftest.js <id>
 import { spawnSync } from 'node:child_process';
@@ -10,6 +11,7 @@ import { env } from './env.js';
 import { buildVideo, initMedia } from './media.js';
 import { getInfo } from './youtube.js';
 import { findAppleTrailers } from './apple.js';
+import { appleStream } from './applestream.js';
 import { findPlexTrailers } from './plex.js';
 import { baseArgs, routeNumber, routeStatus } from './ytdlp.js';
 import { translatorName } from './translate.js';
@@ -18,7 +20,7 @@ const arg = process.argv[2] || '';
 const imdb = /^tt\d+$/.test(arg) ? arg : null;
 let videoId = /(?:v=|youtu\.be\/|^)([A-Za-z0-9_-]{11})(?:[&?].*)?$/.exec(arg)?.[1];
 if (!videoId && !imdb) {
-  console.error('Usage: node src/selftest.js <YouTube id or link, or IMDb id for Apple TV> [plex] [burn] [route=main|1|2…]');
+  console.error('Usage: node src/selftest.js <YouTube id or link, or IMDb id for Apple TV> [plex|mkv] [4k] [burn] [route=main|1|2…]');
   process.exit(2);
 }
 const options = process.argv.slice(3);
@@ -28,7 +30,7 @@ if (only === -1) {
   console.error(`No route "${routeName}". There is: ${routeStatus().map((r) => r.name).join(', ')}`);
   process.exit(2);
 }
-const profile = { mode: 'sub', q: 1080, codec: 'h264', subs: options.includes('burn') ? 'burn' : 'soft', auto: true };
+const profile = { mode: 'sub', q: options.includes('4k') ? 2160 : 1080, codec: options.includes('4k') ? 'any' : 'h264', subs: options.includes('burn') ? 'burn' : 'soft', auto: true };
 
 // A folder for each run: start-up clears the folder it is given, and two may run at the same time.
 const runs = path.join(env.cacheDir, 'selftest');
@@ -58,6 +60,19 @@ if (imdb) {
 const shown = imdb ? [] : only === undefined ? routeStatus().map((r, i) => i) : [only];
 for (const i of shown) console.log(`Route "${routeStatus()[i].name}": ${baseArgs(i).slice(2).map((a) => a.replace(/\/\/[^/@]*@/, '//***@') || '""').join(' ')}`);
 let failed = false;
+if (imdb && !options.some((o) => ['plex', 'mkv', 'burn'].includes(o))) {
+  try {
+    const { streams, duration, vtt } = await appleStream(videoId, profile);
+    console.log(`\nResult: ${streams.video.size} ${streams.video.codecs}, ${Math.round(duration)}s, played straight from Apple; ${vtt ? vtt.split(' --> ').length - 1 : 0} Norwegian subtitle lines`);
+    console.log(vtt ? 'OK: the trailer has Norwegian subtitles.' : 'The trailer plays WITHOUT subtitles: see the warnings above.');
+    failed = !vtt;
+  } catch (err) {
+    console.error(`\nFAILED: ${err.message}`);
+    failed = true;
+  }
+  await fsp.rm(path.join(env.cacheDir, work), { recursive: true, force: true });
+  process.exit(failed ? 1 : 0);
+}
 try {
   const { outPath, retrySubs } = await buildVideo(videoId, profile, workDir, only === undefined ? {} : { getInfo: (id) => getInfo(id, { only }) });
   const probe = spawnSync(env.ffprobe, ['-v', 'error', '-show_entries', 'format=duration,size:stream=codec_type,codec_name,height:stream_tags=language', '-of', 'json', outPath]);
