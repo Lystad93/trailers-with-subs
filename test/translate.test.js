@@ -230,3 +230,18 @@ test('while someone waits, a slow model does not hold up the next one', async ()
   env.geminiHedgeMs = before;
   resetGeminiForTests();
 });
+
+test('the lighter model goes first while someone waits, the main one ahead of time', async () => {
+  resetGeminiForTests();
+  const before = env.geminiFastModel;
+  env.geminiFastModel = 'gemini-light';
+  const asked = [];
+  const fetchImpl = async (url) => {
+    asked.push(/models\/([^:]+):/.exec(String(url))[1]);
+    return reply(['x']);
+  };
+  await translateTexts(['a'], fetchImpl);
+  await translateTexts(['a'], fetchImpl, '', { patient: true });
+  assert.deepEqual(asked, ['gemini-light', 'gemini-test']);
+  env.geminiFastModel = before;
+});
