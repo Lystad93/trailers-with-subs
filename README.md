@@ -273,7 +273,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `PREFETCH_HOURS` | `6` | Hours between the rounds. The first starts two minutes after start-up |
 | `PREFETCH_MAX` / `PREFETCH_GAP_SECONDS` | `60` / `15` | Most trailers asked about per round, and the pause between them |
 | `CAPTIONS_ENGINE` | `tinyasr` in the image, else `off` | Speech recognition for trailers without any captions. `off` turns it off. See [Captions for trailers without any](#captions-for-trailers-without-any) |
-| `CAPTIONS_THREADS` / `CAPTIONS_TIMEOUT_SECONDS` | `2` / `600` | CPU threads for it, and the longest one trailer may take. Only one trailer is listened to at a time |
+| `CAPTIONS_THREADS` / `CAPTIONS_TIMEOUT_SECONDS` | `3` / `600` | CPU threads for it, and the longest one trailer may take. Only one trailer is listened to at a time |
 | `SEARCH_BUDGET_MS` | `2500` | How long a trailer lookup waits for the YouTube search, within `STREAM_BUDGET_MS` |
 | `SEARCH_QUEUE_MAX` | `5` | YouTube searches allowed to wait in line; more are skipped and retried later |
 | `SEARCH_REGION` / `SEARCH_LANG` | `NO` / `no` | The dub search asks YouTube as from Norway, in Norwegian, so Norwegian uploads rank higher. Empty = YouTube's default (the server's country, English) |
@@ -303,7 +303,7 @@ log has one `prefetch:` line per round, and `/health` shows the last one. To tur
 
 ## Captions for trailers without any
 
-Some trailers have neither subtitles nor automatic captions on YouTube. The addon can listen to those itself and have Gemini (or LibreTranslate) translate what was said. Voice detection comes first, so music does not turn into made-up text. Gemini gets the title, plot and cast from TMDB, because misheard words are mostly names; the times come from the recognizer and are not changed. It is for English trailers only, one at a time, on two CPU threads. It takes a few seconds per trailer, plus the download of the sound and the translation; when that is longer than `SUB_WAIT_MS`, the first play starts without text and the next one has it. Titles on `PREFETCH_LISTS` have it before that.
+Some trailers have neither subtitles nor automatic captions on YouTube. The addon can listen to those itself and have Gemini (or LibreTranslate) translate what was said. Voice detection comes first, so music does not turn into made-up text. Gemini gets the title, plot and cast from TMDB, because misheard words are mostly names; the times come from the recognizer and are not changed. It is for English trailers only, one at a time, on three CPU threads. It takes a few seconds per trailer, plus the download of the sound and the translation; when that is longer than `SUB_WAIT_MS`, the first play starts without text and the next one has it. Titles on `PREFETCH_LISTS` have it before that.
 
 The recognizer is [TinyASR](https://github.com/dkaraush/tinyasr) (Apache 2.0). It was compared with Whisper `small.en` ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)) on an Oracle ARM server with 2 threads, on 10 trailers with English captions made by a person (2385 words, December 2026):
 
