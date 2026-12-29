@@ -297,8 +297,9 @@ export function pickStreams(master, { maxHeight = 1080, codec = 'h264' } = {}) {
 const lengthOfPlaylist = (lines) => lines.reduce((sum, l) => sum + (l.startsWith('#EXTINF:') ? parseFloat(l.slice(8)) || 0 : 0), 0);
 
 // Studios give Norway its own version of some trailers, with Norwegian text in the picture. Nothing in the
-// trailer's own data says so, but the US page then has another program. So said frames of the films tried on
-// 2026-12-29 (see the README). `abroad` gives the US page's trailers.
+// trailer's own data says so, but it is then another program than on the US and the Swedish page. The US alone
+// will not do: Interstellar's trailer is the same all over Europe, without text. Frames of 19 films agreed
+// (2026-12-29). `abroad` gives another country's trailers of the title.
 async function usableTrailers(html, { max, translate, captions, abroad, fetchImpl }) {
   const out = [];
   const thumbnail = pictureOf(html);
@@ -316,8 +317,9 @@ async function usableTrailers(html, { max, translate, captions, abroad, fetchImp
     const text = subtitleIn(master, NORWEGIAN) ? 'no' : subtitleIn(master, ['en']) ? 'en' : null;
     const streams = pickStreams(master);
     const lang = base(streams?.audio?.lang) || null;
-    const others = streams && !text && t.home && abroad ? await abroad() : [];
-    const burned = Boolean(t.programId) && others.length > 0 && !others.some((o) => o.programId === t.programId || o.videoId === t.videoId);
+    const others = streams && !text && t.home && abroad ? await abroad('us') : [];
+    const among = (list) => list.some((o) => o.programId === t.programId || o.videoId === t.videoId);
+    const burned = Boolean(t.programId) && others.length > 0 && !among(others) && !among(await abroad('se'));
     // The version without the text may be in 4K where this one is not.
     if (burned) queue.push(...others.filter((o) => !queue.some((q) => q.videoId === o.videoId)).slice(0, 1));
     if (!streams || !(burned || text === 'no' || (text === 'en' && translate) || (!text && captions && lang === 'en'))) continue;
@@ -348,8 +350,8 @@ export async function findAppleTrailers(title, { max = 2, translate = false, cap
     let abroad = null;
     if (country() === 'no') {
       const where = target ? `${target.kind}/${target.id}` : pageIdOf(html) && `movie/${pageIdOf(html)}`;
-      let theirs = null;
-      abroad = async () => trailersOnPage((theirs ??= where ? await page(`us/${where}`, fetchImpl) : null));
+      const pages = new Memo();
+      abroad = (store) => pages.wrap(store, HOUR, async () => trailersOnPage(where ? await page(`${store}/${where}`, fetchImpl) : null));
       // By name it is mostly the US page that is found.
       const ours = !target && where ? await page(`no/${where}`, fetchImpl) : null;
       if (trailersOnPage(ours).length) html = ours;

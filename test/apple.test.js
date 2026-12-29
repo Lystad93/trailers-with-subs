@@ -371,7 +371,7 @@ test('Norway’s own version of a trailer has text in the picture, and gets none
   const hd = masterOf([]).split('\n').filter((l, i, all) => !/3840/.test(l) && !/3840/.test(all[i - 1] || '')).join('\n');
   const id = 'umc.cmc.3t6dvnnr87zwd4wmvpdx5came';
   const FILM = { imdb: 'tt16311594', tmdbType: 'movie' };
-  const web = (no, us) => fakeWeb([...WIKIDATA, [`/no/movie/${id}`, pageOf([no])], [`/us/movie/${id}`, pageOf([us])], ['a=norwegianversion1', hd], ['playlist.m3u8', masterOf([])], ['.m3u8', '#EXTM3U\n#EXTINF:140,\na.m4s']]);
+  const web = (no, us, se = us) => fakeWeb([...WIKIDATA, [`/se/movie/${id}`, pageOf([se])], [`/no/movie/${id}`, pageOf([no])], [`/us/movie/${id}`, pageOf([us])], ['a=norwegianversion1', hd], ['playlist.m3u8', masterOf([])], ['.m3u8', '#EXTM3U\n#EXTINF:140,\na.m4s']]);
   const { fetchImpl } = web(own, theirs);
   const found = await findAppleTrailers(FILM, { captions: true, fetchImpl });
   assert.deepEqual(found.map((t) => [t.videoId, t.text, t.uhd]), [['apple-norwegianversion1', 'burned', false], ['apple-americanversion11', null, true]], 'and the 4K one without text');
@@ -385,6 +385,9 @@ test('Norway’s own version of a trailer has text in the picture, and gets none
   await resetAppleForTests();
   const same = web(own, own);
   assert.deepEqual((await findAppleTrailers(FILM, { captions: true, fetchImpl: same.fetchImpl })).map((t) => t.text), [null], 'the same program everywhere');
+  await resetAppleForTests();
+  const european = web(own, theirs, own);
+  assert.deepEqual((await findAppleTrailers(FILM, { captions: true, fetchImpl: european.fetchImpl })).map((t) => t.text), [null], 'only the US has another one');
 });
 
 test('text in the picture goes first until the 4K one has its own', async () => {
