@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './tmp-cache.js';
+import { seasonIn } from '../src/seasons.js';
 import { studioOf, findTrailers, isDubCandidate, isSameTrailer, rankVideos, foreignName } from '../src/trailers.js';
 import { normalizeConfig, encodeConfig, decodeConfig, makeProfile, parseProfile } from '../src/config.js';
 
@@ -307,4 +308,37 @@ test('when every trailer is blocked, another upload is found', async () => {
   // A search that is not done in time makes the answer incomplete instead of empty.
   const late = await findTrailers('movie', 'tt0000777', config, { ...options, uploads: () => new Promise(() => {}), searchBudgetMs: 20 });
   assert.equal(late.partial, true);
+});
+
+test('a series is listed by season, the newest first, one of each before more of the same, recaps last', async () => {
+  const season = (n, list) => ({ results: list.map(([key, name, type = 'Trailer', size = 1080]) => ({ ...vid(key, 'en', type, name), size })) });
+  const { fetchImpl, calls } = fakeTmdb({
+    '/3/tv/1397': {
+      name: 'The Bear', original_language: 'en', genres: [], seasons: [0, 1, 2].map((n) => ({ season_number: n })),
+      videos: { results: [vid('BEARseries1', 'en', 'Trailer', 'The Bear | Official Trailer | FX')] },
+      'season/2/videos': season(2, [['BEARs2first', 'The Bear | Season 2 Official Trailer | FX'], ['BEARs2secnd', 'Season 2 | Trailer 2'], ['BEARs2third', 'Season 2 Trailer 3']]),
+      'season/1/videos': season(1, [['BEARs1first', 'Official Trailer'], ['BEARs1recap', 'Season 1 Recap', 'Recap']]),
+    },
+  });
+  const deps = { fetchImpl, regions: async () => true, shorts: async (ids) => new Map(ids.map((id) => [id, false])), channelsReady: () => true, apple: null, plex: null };
+  const list = async (config) => (await findTrailers('series', 'tmdb:1397', normalizeConfig({ tmdb: 'k9', search: 'off', kino: false, ...config }), deps)).map((t) => [t.videoId, t.seasons ?? null, t.name]);
+  assert.deepEqual(await list({}), [
+    ['BEARs2first', '2', 'Trailer'],
+    ['BEARs2secnd', '2', 'Trailer 2'],
+    ['BEARs2third', '2', 'Trailer 3'],
+    ['BEARs1first', '1', 'Trailer'],
+    ['BEARseries1', null, 'Trailer'],
+    ['BEARs1recap', '1', 'Oppsummering'],
+  ]);
+  assert.deepEqual((await list({ maxSub: 4 })).map((t) => t[0]), ['BEARs2first', 'BEARs1first', 'BEARseries1', 'BEARs1recap']);
+  assert.equal(calls.length, 2, 'all seasons in one more request');
+});
+
+test('the season is read from a title', () => {
+  const read = (t, known) => Object.values(seasonIn(t, known));
+  assert.deepEqual(read('Welcome Back: Season 2'), [2, '2', 'Welcome Back']);
+  assert.deepEqual(read('Seasons 1–4 Recap'), [4, '1–4', 'Recap']);
+  assert.deepEqual(read('Season 5: Volume 2 Trailer'), [5, '5', 'Volume 2 Trailer']);
+  assert.deepEqual(read('Part 2 Official Trailer', 2), [2, '2', 'Part 2 Official Trailer']);
+  assert.deepEqual(read('Season Finale'), [null, null, 'Season Finale']);
 });

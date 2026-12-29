@@ -8,6 +8,7 @@ import { env, log, logThrottled } from './env.js';
 import { Memo, DiskMemo } from './memo.js';
 import { createLimiter } from './tmdb.js';
 import { isBlocked } from './blocked.js';
+import { RECAP, seasonIn, fullPerSeason } from './seasons.js';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -18,7 +19,7 @@ const MEDIA_HOSTS = /\.apple\.com$/;
 const TITLE_ID = /^umc\.cmc\.[a-z0-9]+$/;
 const BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const MIN_SECONDS = 45; // shorter ones are spots, like the preview at the top of a title's page
-const NOT_TRAILER = /\b(featurette|interview|behind the scenes|making of|recap)\b/i;
+const NOT_TRAILER = /\b(featurette|interview|behind the scenes|making of)\b/i;
 const LESSER = /\b(teaser|sneak peek|first look|announcement|clip)\b/i; // only when there is no full trailer
 
 /** Apple trailers are named apple-<id> where a YouTube trailer has its video id. */
@@ -46,7 +47,7 @@ let storeState = calm();
 
 const country = () => env.viewerCountry.toLowerCase();
 
-async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => res.text(), state = tvState, name = 'Apple TV', now = false } = {}) {
+async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => res.text(), state = tvState, name = 'Apple TV', now = false, mayRefuse = false } = {}) {
   const { protocol, hostname } = new URL(url);
   if (protocol !== 'https:' || !hosts.test(hostname)) throw new Error(`unexpected address for an Apple TV trailer: ${hostname}`);
   return by.run(async () => {
@@ -54,7 +55,7 @@ async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => re
     let status = 0;
     try {
       const res = await fetchImpl(url, { headers: { 'user-agent': BROWSER }, signal: AbortSignal.timeout(8000) });
-      status = res.status;
+      status = res.status === 403 && mayRefuse ? 404 : res.status;
       if (status !== 404 && !res.ok) throw new Error(`HTTP ${status}`);
       const body = status === 404 ? null : await read(res);
       state.failures = 0;
@@ -208,13 +209,15 @@ export function trailersOnPage(html) {
   const sections = Array.isArray(data) ? data : data?.data || [];
   const shelves = sections.flatMap((s) => s?.data?.shelves || []).filter((s) => /^uts\.col\.Trailers\b/.test(s?.id || ''));
   const found = new Map();
+  // A recap of the earlier seasons lies among the bonus content, with interviews and the like.
+  const bonus = sections.flatMap((s) => s?.data?.shelves || []).filter((s) => /^uts\.col\.BonusContent\b/.test(s?.id || ''));
+  const recaps = [...playables(bonus.map((s) => [s.playlistItems, s.items]))].filter((t) => RECAP.test(t.title));
   // A shelf with a single trailer has it in its items only.
-  for (const t of playables(shelves.map((s) => [s.playlistItems, s.items]))) {
+  for (const t of [...playables(shelves.map((s) => [s.playlistItems, s.items])), ...recaps]) {
     if (!found.has(t.videoId) && !NOT_TRAILER.test(t.title) && (t.duration === null || t.duration >= MIN_SECONDS)) found.set(t.videoId, t);
   }
-  const all = [...found.values()];
-  const full = all.filter((t) => !LESSER.test(t.title));
-  return full.length ? full : all;
+  const all = [...found.values()].map((t) => ({ ...t, season: seasonIn(t.title).season, recap: RECAP.test(t.title) }));
+  return fullPerSeason(all, (t) => !LESSER.test(t.title));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -303,12 +306,14 @@ const lengthOfPlaylist = (lines) => lines.reduce((sum, l) => sum + (l.startsWith
 async function usableTrailers(html, { max, translate, captions, abroad, fetchImpl }) {
   const out = [];
   const thumbnail = pictureOf(html);
-  const queue = trailersOnPage(html).slice(0, max + 1).map((t) => ({ ...t, home: true }));
+  const listed = trailersOnPage(html).map((t) => ({ ...t, home: true }));
+  // The recap goes last: the one we know of (Slow Horses, 2026-12-29) is refused while the trailers beside it are not.
+  const queue = [...listed.filter((t) => !t.recap).slice(0, max + 1), ...listed.filter((t) => t.recap).slice(0, 1)];
   for (const t of queue) {
     if (out.length >= max) break;
     let master;
     try {
-      master = parseMaster(await playlist(t.url, fetchImpl, { hosts: MASTER_HOSTS }), t.url);
+      master = parseMaster(await playlist(t.url, fetchImpl, { hosts: MASTER_HOSTS, mayRefuse: t.recap }), t.url);
     } catch (err) {
       if (/^Apple TV: /.test(err.message)) throw err; // not answered, as opposed to not usable
       log.debug(`${t.videoId}: ${err.message}`);
@@ -343,7 +348,7 @@ export async function findAppleTrailers(title, { max = 2, translate = false, cap
   const target = await findAppleId(title, fetchImpl);
   const byName = !target && title.tmdbType === 'movie' && title.title && title.year && (translate || captions);
   if (!target && !byName) return [];
-  const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:3`;
+  const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:4`;
   const found = await lists.wrap(key, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
     let html = target ? await page(`${country()}/${target.kind}/${target.id}`, fetchImpl) : await pageFromStore(title, fetchImpl);
     if (!html) return [];

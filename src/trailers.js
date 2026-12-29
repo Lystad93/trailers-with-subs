@@ -11,6 +11,7 @@ import { findPlexTrailers, canCaption, isDirect, isPlex } from './plex.js';
 import { youtubeDown } from './ytdlp.js';
 import { hasSubs } from './media.js';
 import { translatorName } from './translate.js';
+import { RECAP, seasonIn, bySeason, onePerSeason } from './seasons.js';
 
 export { normalizeTitle };
 
@@ -19,13 +20,16 @@ const ANIMATION = 16;
 const FAMILY = 10751;
 
 const TYPE_RANK = { Trailer: 3, Teaser: 2 };
+const EXTRAS = ['Bloopers', 'Behind the Scenes', 'Featurette']; // a "Premiere Recap" among these is not one of the story
+const isRecap = (v) => v.type === 'Recap' || (RECAP.test(v.name || '') && !EXTRAS.includes(v.type));
 
 export function rankVideos(videos) {
   const yt = (videos || []).filter((v) => v && v.site === 'YouTube' && YT_ID.test(v.key || ''));
-  const trailers = yt.filter((v) => TYPE_RANK[v.type]);
-  const pool = trailers.length ? trailers : yt.filter((v) => !['Bloopers', 'Behind the Scenes', 'Featurette'].includes(v.type));
-  return pool.slice().sort(
+  const trailers = yt.filter((v) => TYPE_RANK[v.type] && !isRecap(v));
+  const pool = [...(trailers.length ? trailers : yt.filter((v) => !isRecap(v) && !EXTRAS.includes(v.type))), ...yt.filter(isRecap)];
+  return pool.sort(
     (a, b) =>
+      Number(isRecap(a)) - Number(isRecap(b)) ||
       (TYPE_RANK[b.type] || 0) - (TYPE_RANK[a.type] || 0) ||
       Number(Boolean(b.official)) - Number(Boolean(a.official)) ||
       String(b.published_at || '').localeCompare(String(a.published_at || '')) ||
@@ -42,7 +46,7 @@ export function withoutAds(videos) {
   const english = (v) => v?.iso_639_1 === 'en' && v.site === 'YouTube';
   const spot = (v) => /\bspot\b/i.test(v.name || '');
   if (!videos.some((v) => english(v) && v.type === 'Trailer' && /\btrailer\b/i.test(v.name || '') && !spot(v))) return videos;
-  return videos.filter((v) => !english(v) || (TRAILERISH.test(v.name || '') && !spot(v)));
+  return videos.filter((v) => !english(v) || isRecap(v) || (TRAILERISH.test(v.name || '') && !spot(v)));
 }
 
 const NOISE = /\s*[([](?:4k|hd|uhd|4k uhd|ultra hd|\d{4})[)\]]/gi;
@@ -55,6 +59,15 @@ export function shortName(name, data) {
     out = out.replace(new RegExp(`^${escaped}(?![\\p{L}\\p{N}])[\\s:|–—-]*`, 'iu'), '');
   }
   return out.replace(/^official\s+(?=\S)/i, '').trim() || 'Trailer';
+}
+
+const NETWORK = /\s*[|–—-]\s*(?:netflix|hbo(?: max)?|max|apple tv\+?|prime video|disney\+|hulu|fx|peacock|paramount\+|skyshowtime)\s*$/i;
+
+/** What sets a trailer apart, for a series with the season it is for: { name, season, seasons, recap }. */
+function describe(name, data, { season = null, recap = RECAP.test(name || '') } = {}) {
+  if (data.tmdbType !== 'tv') return { name: recap ? 'Oppsummering' : shortName(name, data), recap };
+  const about = seasonIn(shortName(name, data).replace(NETWORK, ''), season);
+  return { name: recap ? 'Oppsummering' : shortName(about.rest, data), season: about.season, seasons: about.seasons, recap };
 }
 
 const numberIn = (title) => /\b(?:trailer|teaser)\s*#?\s*([2-9])\b/i.exec(title || '')?.[1];
@@ -130,6 +143,7 @@ async function searchDubs(data, limit) {
 // (2026-12-29), but 6 of 8 were different with a word like New or Teaser in a name. A length that is not known says nothing.
 const sameTrailer = (a, b) => {
   if (a.videoId === b.videoId) return true;
+  if (Boolean(a.recap) !== Boolean(b.recap) || (a.season ?? b.season ?? null) !== (b.season ?? a.season ?? null)) return false;
   if (!a.seconds || !b.seconds || a.lang !== b.lang) return false;
   const apart = Math.abs(a.seconds - b.seconds);
   if (apart <= 1) return true;
@@ -150,6 +164,7 @@ export function withoutRepeats(list, { trusted = () => true } = {}) {
 }
 
 const APPLE_MAX = 4; // each trailer of Apple's costs a request or two when a list is made
+const APPLE_MAX_SERIES = 8; // Apple's own series have one for each season
 const LIST_DAYS = { new: 1, released: 7, old: 30 }; // how long Apple's or Plex's answer about a title is kept
 
 /**
@@ -178,7 +193,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // Apple TV is asked while the rest is looked up. Not for a Norwegian film, which needs no subtitles.
   const appleJob =
     apple && config.sub && config.maxSub > 0 && !NO_LANGS.has(data.originalLanguage)
-      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType, title: data.title, originalTitle: data.originalTitle, year: data.year, directors: data.directors, cast: data.cast }, { max: Math.min(config.maxSub, APPLE_MAX), translate: config.auto && Boolean(translatorName()), captions: config.auto && captions(), days: LIST_DAYS[titleStage(data)] }).catch((err) => {
+      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType, title: data.title, originalTitle: data.originalTitle, year: data.year, directors: data.directors, cast: data.cast }, { max: Math.min(config.maxSub, target.tmdbType === 'tv' ? APPLE_MAX_SERIES : APPLE_MAX), translate: config.auto && Boolean(translatorName()), captions: config.auto && captions(), days: LIST_DAYS[titleStage(data)] }).catch((err) => {
           log.debug(`no Apple TV trailers for ${id}: ${err.message}`);
           return [];
         })
@@ -187,7 +202,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // Norwegian distributors' own uploads: Norwegian text is already in the picture.
   const fromChannels = config.no && config.kino ? channelTrailers(data, { preferDubbed: family, nordic: config.nordic }) : [];
   // Which of the videos can be watched here, and how long they are, when there is a key to ask with.
-  if (!(await regions([...rankVideos(data.videos).slice(0, 20).map((v) => v.key), ...fromChannels.slice(0, 10).map((v) => v.id)], { budgetMs: left(1500) }))) partial = true;
+  if (!(await regions([...rankVideos(data.videos).slice(0, 40).map((v) => v.key), ...fromChannels.slice(0, 10).map((v) => v.id)], { budgetMs: left(1500) }))) partial = true;
   // A Norwegian trailer needs nothing added, so it can come from YouTube directly or through the
   // addon: one of the two is enough. One that gets subtitles has to be downloaded.
   const unreachable = (v) => isBlocked(v) && isBlockedForViewer(v);
@@ -215,7 +230,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     if (!channelsReady()) partial = true; // the channel lists are still being fetched
   }
   for (const v of noVideos) {
-    if (!no.some((n) => n.videoId === v.key)) no.push({ videoId: v.key, mode: 'no', lang: 'no', label: noLabel(v.name, data), name: filmName, upload: v.name, seconds: lengthOf(v.key) });
+    if (!no.some((n) => n.videoId === v.key)) no.push({ videoId: v.key, mode: 'no', lang: 'no', label: noLabel(v.name, data), name: seasonIn(v.name, v.season).season ? `${filmName} sesong ${seasonIn(v.name, v.season).season}` : filmName, upload: v.name, seconds: lengthOf(v.key) });
   }
 
   // 4K is shown when the settings ask for it. Text in the picture is only made in lower resolutions.
@@ -229,7 +244,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     pool.sort((a, b) => langs.indexOf(a.iso_639_1) - langs.indexOf(b.iso_639_1) || (canShow4k && a.type === b.type ? Number(b.size >= 2160) - Number(a.size >= 2160) : 0) || ranked.indexOf(a) - ranked.indexOf(b));
     pool = pool
       .filter((v) => !no.some((n) => n.videoId === v.key))
-      .map((v) => ({ videoId: v.key, mode: 'sub', lang: v.iso_639_1 || null, seconds: lengthOf(v.key), uhd: canShow4k && v.size >= 2160, name: shortName(v.name, data) }));
+      .map((v) => ({ videoId: v.key, mode: 'sub', lang: v.iso_639_1 || null, seconds: lengthOf(v.key), uhd: canShow4k && v.size >= 2160, upload: v.name, ...describe(v.name, data, { season: v.season, recap: isRecap(v) }) }));
   }
 
   // Start the Shorts check for what is already known while Apple TV and the YouTube search are waited for.
@@ -241,7 +256,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const fromApple = await Promise.race([appleJob, new Promise((r) => (appleTimer = setTimeout(() => r(null), left(deadline === Infinity ? 15000 : 2500))))]); // nobody waits when there is no deadline
   clearTimeout(appleTimer);
   if (!fromApple) partial = true; // it finishes in the background
-  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no' || t.text === 'burned', burned: t.text === 'burned', uhd: Boolean(t.uhd) && canShow4k, lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, name: shortName(t.name, data) }));
+  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no' || t.text === 'burned', burned: t.text === 'burned', uhd: Boolean(t.uhd) && canShow4k, lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, ...describe(t.name, data) }));
 
   // Plex's trailers have no subtitle track. They go before YouTube's when captions can be made for them,
   // when YouTube cannot be reached, and when nothing else here can have Norwegian text. Without captions
@@ -280,18 +295,19 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     const fromPlex = await Promise.race([plexJob, new Promise((r) => (timer = setTimeout(() => r(null), left(2500))))]);
     clearTimeout(timer);
     if (!fromPlex) partial = true;
-    plexTrailers = (fromPlex || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Plex', lang: 'en', seconds: t.seconds, thumbnail: t.thumbnail, name: shortName(t.name, data) }));
+    plexTrailers = (fromPlex || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Plex', lang: 'en', seconds: t.seconds, thumbnail: t.thumbnail, ...describe(t.name, data, t) }));
   }
   if (down()) partial = true; // YouTube may be back soon, and with it the trailers with text
 
-  pool = withoutRepeats([...appleTrailers, ...plexTrailers, ...pool], { trusted: (t) => isDirect(t.videoId) || !down() });
+  pool = withoutRepeats([...appleTrailers, ...plexTrailers, ...pool], { trusted: (t) => isDirect(t.videoId) || !down() })
+    // While YouTube is down, what can be played goes first.
+    .sort((a, b) => (down() ? Number(isDirect(b.videoId)) - Number(isDirect(a.videoId)) : 0) || bySeason(a, b));
   // The quick sources come first, but one of the places in the list goes to a 4K trailer when there is one.
   const surely = (t) => t.texted || ready(t.videoId, config.auto);
-  const playable4k = pool.filter((t) => t.uhd && shortOnes.get(t.videoId) !== true && !noSubs(t.videoId, config.auto)?.none && (isDirect(t.videoId) || !down()));
-  const best = config.first === 'uhd' && config.maxSub > 0 ? playable4k.find(surely) || pool.find((t) => t.burned) || playable4k[0] : null;
+  const playable4k = pool.filter((t) => t.uhd && !t.recap && shortOnes.get(t.videoId) !== true && !noSubs(t.videoId, config.auto)?.none && (isDirect(t.videoId) || !down()));
+  const best = config.first === 'uhd' && config.maxSub > 0 ? playable4k.find(surely) || pool.find((t) => t.burned && !t.recap) || playable4k[0] : null;
   if (best) pool = [best, ...pool.filter((t) => t !== best)];
-  const uhdAt = pool.findIndex((t) => t.uhd);
-  if (uhdAt >= config.maxSub && config.maxSub > 1) pool.splice(config.maxSub - 1, 0, ...pool.splice(uhdAt, 1));
+  pool = onePerSeason(pool, config.maxSub, [pool[0], config.maxSub > 1 && pool.find((t) => t.uhd && !t.recap)]);
 
   // Look for Norwegian dubs on YouTube when neither the channels nor TMDB have a Norwegian trailer.
   const searchWanted =
