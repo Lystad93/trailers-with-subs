@@ -311,8 +311,13 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   }
   if (down()) {
     partial = true; // YouTube may be back soon, and with it the trailers with text
-    // Until then a trailer from there would only play one of the others.
-    if (appleTrailers.length || plexTrailers.length) pool = [];
+    // Until then the server cannot fetch them. The app plays recaps, and what neither Apple nor Plex has, straight from
+    // YouTube, without text.
+    const others = [...appleTrailers, ...plexTrailers];
+    const seasons = new Set(others.filter((t) => !t.recap).map((t) => t.season));
+    pool = pool
+      .filter((t) => !isBlockedForViewer(t.videoId) && (!others.length || t.recap || (t.season && !seasons.has(t.season))))
+      .map((t) => ({ ...t, straight: true, uhd: false }));
   }
 
   pool = withoutRepeats([...appleTrailers, ...plexTrailers, ...pool], { trusted: (t) => isDirect(t.videoId) || !down() })

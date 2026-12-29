@@ -22,6 +22,7 @@ fs.writeFileSync(${JSON.stringify(file('plan'))}, JSON.stringify(plan));
 const errors = {
   proxy: "Unable to download API page: ('[Errno 4] Host unreachable', Socks5Error(4, 'Host unreachable')) (caused by ProxyError())",
   bot: 'Sign in to confirm you’re not a bot.',
+  ended: 'The provided YouTube account cookies are no longer valid. Sign in to confirm you’re not a bot.',
   rate: "Video unavailable. This content isn't available, try again later. Your account has been rate-limited by YouTube for up to an hour.",
   age: 'Sign in to confirm your age. This video may be inappropriate for some users.',
 };
@@ -46,7 +47,7 @@ Object.assign(process.env, {
   YTDLP_PROXY_RETRY_MS: '10',
 });
 
-const { baseArgs, runYtdlp, runOnMain, routeStatus, routeNumber, resetRoutesForTests } = await import('../src/ytdlp.js');
+const { baseArgs, runYtdlp, runOnMain, routeStatus, routeNumber, checkRoutes, resetRoutesForTests } = await import('../src/ytdlp.js');
 const { getInfo, forgetInfo } = await import('../src/youtube.js');
 const { runPrefetch } = await import('../src/prefetch.js');
 const { decodeConfig } = await import('../src/config.js');
@@ -160,5 +161,38 @@ test('new cookies end the rest of a blocked route', async () => {
   jar('new');
   assert.deepEqual(downRoutes(), []);
   assert.equal((await runYtdlp(['-J'])).route, 0);
+  fs.rmSync(file('main.txt'));
+});
+
+test('a route whose session has ended stays down after its rest, until something gets through', async () => {
+  plan({ main: ['ended', 'bot'], one: ['bot'] });
+  await runYtdlp(['-J']);
+  const now = Date.now;
+  Date.now = () => now() + 31 * 60000;
+  try {
+    assert.deepEqual(downRoutes(), ['main: bot check'], 'fallback 1 is tried again, main is not trusted');
+    assert.equal(routeStatus()[0].until, undefined);
+    plan();
+    assert.equal((await runYtdlp(['-J'])).route, 0);
+    assert.deepEqual(downRoutes(), []);
+  } finally {
+    Date.now = now;
+  }
+});
+
+test('a restart remembers an ended session, until the cookies are new', async () => {
+  const jar = (session) => fs.writeFileSync(file('main.txt'), `.youtube.com\tTRUE\t/\tTRUE\t2000000000\tLOGIN_INFO\t${session}\n`);
+  jar('secretsession');
+  plan({ main: ['ended'] });
+  await runYtdlp(['-J']);
+  resetRoutesForTests();
+  checkRoutes();
+  assert.deepEqual(downRoutes(), ['main: bot check']);
+  assert.doesNotMatch(fs.readFileSync(file('ended-sessions.json'), 'utf8'), /secretsession/);
+  jar('new');
+  assert.deepEqual(downRoutes(), []);
+  resetRoutesForTests();
+  checkRoutes();
+  assert.deepEqual(downRoutes(), []);
   fs.rmSync(file('main.txt'));
 });

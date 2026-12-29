@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { env, log, logThrottled } from './env.js';
 import { decodeConfig, encodeConfig, makeProfile, parseProfile, DEFAULTS } from './config.js';
 import { findTrailers, findAlternative, foreignName, rememberTitle } from './trailers.js';
-import { initMedia, hasSubs, markUnsubtitled, sign, handlePlay } from './media.js';
+import { initMedia, hasSubs, markUnsubtitled, sign, handlePlay, cacheKey as fileKey, finalPath } from './media.js';
 import { noSubs } from './nosubs.js';
 import { isBlocked, isBlockedForViewer } from './blocked.js';
 import { Memo, DiskMemo, loadMemos, saveMemos } from './memo.js';
@@ -14,7 +14,7 @@ import { YT_ID } from './youtube.js';
 import { isApple, prepareApple } from './apple.js';
 import { canStream, handleStream } from './applestream.js';
 import { isPlex, isDirect, canCaption } from './plex.js';
-import { routeStatus, checkRoutes } from './ytdlp.js';
+import { routeStatus, checkRoutes, youtubeDown } from './ytdlp.js';
 import { startPrefetch, prefetchStatus } from './prefetch.js';
 import { startChannelIndex, indexStatus } from './channels.js';
 
@@ -81,7 +81,7 @@ const FLAG = { no: '🇳🇴', da: '🇩🇰', sv: '🇸🇪' };
 const TEXT = { ready: '🇳🇴', none: 'uten tekst', unknown: '➡🇳🇴' }; // the arrow: will be made, if it can be
 const textOf = (videoId, auto) => (hasSubs(videoId, auto) ? 'ready' : noSubs(videoId, auto)?.none || (isPlex(videoId) && !canCaption()) ? 'none' : 'unknown');
 // What an answer was based on; when it no longer holds, the answer is made again.
-const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'blocked' : textOf(v, auto)}${isBlockedForViewer(v) ? ' not direct' : ''}`).join();
+const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'blocked' : textOf(v, auto)}${isBlockedForViewer(v) ? ' not direct' : ''}`).join() + (youtubeDown() ? ' YouTube down' : '');
 
 // Apple's trailers are played from Apple, with a playlist; the rest are made into a file here.
 const endingFor = (videoId, profile, config) => (config.applestream && canStream(videoId, parseProfile(profile)) ? 'm3u8' : 'mkv');
@@ -102,18 +102,20 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
   streams.videos = trailers.map((t) => t.videoId);
   streams.state = stateOf(streams.videos, config.auto);
   for (const t of trailers) {
-    const text = t.mode !== 'sub' ? null : t.texted ? 'ready' : textOf(t.videoId, config.auto);
+    // One that has been made already plays from here, also while YouTube is down.
+    const straight = t.straight && !fs.existsSync(finalPath(fileKey(t.videoId, makeProfile(t.mode, config))));
+    const text = straight ? 'none' : t.mode !== 'sub' ? null : t.texted ? 'ready' : textOf(t.videoId, config.auto);
     if (text === 'unknown') streams.open = true;
     const title = titleFor(t, TEXT[text]);
     const flag = (t.mode === 'no' && FLAG[t.lang]) || '🇳🇴';
     // Shown by apps that have room for them; AIOMetadata passes both on.
     const details = { description: `${title}\n${t.source || 'YouTube'}`, thumbnail: t.thumbnail || `https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg` };
     const direct = !isBlockedForViewer(t.videoId);
-    if (t.mode === 'no' && direct && (config.ytno || isBlocked(t.videoId))) {
+    if (straight || (t.mode === 'no' && direct && (config.ytno || isBlocked(t.videoId)))) {
       // Nothing is added to a Norwegian trailer, so the player can fetch it from YouTube itself.
       // AIOStreams (2.39.4) puts addresses that start with "https://www.youtube.com/" after all others. With the
       // port written out it is the same address, played the same way, and keeps its place.
-      streams.push({ name: `${flag} Trailer`, title, ...(config.ytorder ? { url: `https://www.youtube.com:443/watch?v=${t.videoId}` } : { ytId: t.videoId }), ...details });
+      streams.push({ name: straight ? 'Trailer' : `${flag} Trailer`, title, ...(config.ytorder ? { url: `https://www.youtube.com:443/watch?v=${t.videoId}` } : { ytId: t.videoId }), ...details });
       continue;
     }
     const profile = makeProfile(t.mode, config);

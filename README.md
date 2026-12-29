@@ -127,7 +127,7 @@ listed like this:
    have their text.
 3. The other subtitled trailers, quickest source first: Apple TV, Plex, YouTube.
 
-While YouTube refuses the server, its trailers are left out when Apple TV or Plex has one. A YouTube trailer is not put first then, nor is one known to have no text. When the 4K trailer cannot be played, the
+While YouTube refuses the server, its trailers are left out when Apple TV or Plex has one. Recaps, seasons that neither has, and titles that neither has are still listed, as *uten tekst*: the app plays them straight from YouTube, over your own connection. They get text again as soon as the server reaches YouTube. A YouTube trailer is not put first then, nor is one known to have no text. When the 4K trailer cannot be played, the
 player is sent to another of the title's trailers. Apple's 4K takes no room on the server. YouTube's goes through it as a file,
 and `CACHE_MAX_GB` limits those. Plex has nothing above 1080p. Of the 57 titles on a list of new films in December 2026,
 23 had an Apple trailer (7 in 4K).
