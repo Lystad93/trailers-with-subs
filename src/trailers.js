@@ -33,6 +33,27 @@ export function rankVideos(videos) {
   );
 }
 
+/**
+ * Studios also file ads as trailers at TMDB ("Tickets On Sale Now", "Vision ASMR"). When a title has an English
+ * video that is called a trailer, only the ones called trailer or teaser are kept. Other languages have
+ * other words for it, so those are left alone.
+ */
+export function withoutAds(videos) {
+  const english = (v) => v?.iso_639_1 === 'en' && v.site === 'YouTube';
+  const spot = (v) => /\bspot\b/i.test(v.name || '');
+  if (!videos.some((v) => english(v) && v.type === 'Trailer' && /\btrailer\b/i.test(v.name || '') && !spot(v))) return videos;
+  return videos.filter((v) => !english(v) || (TRAILERISH.test(v.name || '') && !spot(v)));
+}
+
+// Apple often gives a trailer just the film's name, with or without the year.
+const sameName = (name, data) => [data.title, data.originalTitle].filter(Boolean).some((t) => normalizeTitle(name.replace(/\(\d{4}\)\s*$/, '')) === normalizeTitle(t));
+
+/** Trailers with the same name get their length added: "Trailer (Plex) · 2:24". */
+export function toldApart(list) {
+  const again = (t) => list.some((o) => o !== t && o.name === t.name && o.label === t.label);
+  return list.map((t) => (t.seconds && again(t) ? { ...t, name: `${t.name} · ${Math.floor(t.seconds / 60)}:${String(Math.round(t.seconds) % 60).padStart(2, '0')}` } : t));
+}
+
 const DUB_HINT = /norsk\s*tale|norske\s*stemmer|dubb|norwegian\s*(voices|dub)|norsk\s*versjon|norsk\s*dub/i;
 const NORWEGIAN_HINT = /\b(norsk|norske|norwegian|norge|norway)\b/i;
 const OTHER_NORDIC = /\b(dansk|danish|svensk|swedish|suomi|finsk|finnish|islandsk|icelandic|swe|dk)\b/i;
@@ -151,7 +172,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // addon: one of the two is enough. One that gets subtitles has to be downloaded.
   const unreachable = (v) => isBlocked(v) && isBlockedForViewer(v);
   const reachable = (data.videos || []).filter((v) => !unreachable(v?.key));
-  const ranked = rankVideos(reachable.filter((v) => !isBlocked(v.key)));
+  const ranked = rankVideos(withoutAds(reachable.filter((v) => !isBlocked(v.key))));
   const isNo = (v) => NO_LANGS.has(v.iso_639_1);
   const noVideos = config.no ? rankVideos(reachable).filter(isNo).slice(0, config.maxNo) : [];
   const norwegianFilm = NO_LANGS.has(data.originalLanguage);
@@ -201,7 +222,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const fromApple = await Promise.race([appleJob, new Promise((r) => (appleTimer = setTimeout(() => r(null), left(deadline === Infinity ? 15000 : 2500))))]); // nobody waits when there is no deadline
   clearTimeout(appleTimer);
   if (!fromApple) partial = true; // it finishes in the background
-  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no', uhd: Boolean(t.uhd) && canShow4k, lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, label: subLabel(t.lang || 'null'), name: `${t.name} (Apple TV${t.uhd && canShow4k ? ' 4K' : ''})` }));
+  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no', uhd: Boolean(t.uhd) && canShow4k, lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, label: subLabel(t.lang || 'null'), name: `${sameName(t.name, data) ? 'Trailer' : t.name} (Apple TV${t.uhd && canShow4k ? ' 4K' : ''})` }));
 
   // Plex's trailers have no subtitle track. They go before YouTube's when captions can be made for them,
   // when YouTube cannot be reached, and when nothing else here can have Norwegian text. Without captions
@@ -306,7 +327,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const top = sub.filter((t) => t === best);
   const others = sub.filter((t) => t !== best);
   const norwegian = top.length && surely(best) && !plexAnyway ? [] : nordic;
-  const out = [...top, ...(config.first === 'sub' ? [...others, ...norwegian] : [...norwegian, ...others]), ...last];
+  const out = toldApart([...top, ...(config.first === 'sub' ? [...others, ...norwegian] : [...norwegian, ...others]), ...last]);
   // The dub search was skipped or is still running: worth asking again soon.
   if (partial) out.partial = true;
   rememberTitle(out.map((t) => t.videoId), type, id, config);

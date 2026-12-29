@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import './tmp-cache.js';
 import { findAppleId, findAppleTrailers, trailersOnPage, parseMaster, pickStreams, subtitleIn, getAppleInfo, fetchAppleSubtitle, pickApple, appleSourceArgs, isApple, resetAppleForTests } from '../src/apple.js';
-import { findTrailers, withoutRepeats } from '../src/trailers.js';
+import { findTrailers, toldApart, withoutAds, withoutRepeats } from '../src/trailers.js';
 import { env } from '../src/env.js';
 import { buildVideo, initMedia, norwegianSubtitles } from '../src/media.js';
 import { markBlocked } from '../src/blocked.js';
@@ -307,4 +307,14 @@ test('builds an MKV with Apple’s Norwegian subtitles, without a translator', {
   assert.ok(Number(streams[0].start_time) < 0.2, 'the picture starts at zero, as the subtitle times expect');
   const srt = spawnSync('ffmpeg', ['-v', 'error', '-i', outPath, '-map', '0:s:0', '-f', 'srt', '-']).stdout.toString();
   assert.match(srt, /00:00:01,500 --> 00:00:03,000\nSå du liker å si\r?\nting rett ut\?/);
+});
+
+test('ads among the trailers are left out when there are real ones, and equal names get their length', () => {
+  const v = (name, type = 'Trailer', iso_639_1 = 'en') => ({ key: name, name, type, iso_639_1, site: 'YouTube' });
+  const names = (list) => withoutAds(list).map((x) => x.name);
+  const ads = [v('In IMAX One Week Only - Tickets On Sale Now'), v('Vision ASMR', 'Teaser')];
+  assert.deepEqual(names([v('Official Trailer 3'), ...ads, v('Official Teaser', 'Teaser'), v('Trailer TV Spot'), v('Bande-annonce', 'Trailer', 'fr'), v('Norsk tale', 'Trailer', 'no')]), ['Official Trailer 3', 'Official Teaser', 'Bande-annonce', 'Norsk tale']);
+  assert.equal(names(ads).length, 2, 'better than nothing');
+  const t = (name, seconds) => ({ label: 'x', name, seconds });
+  assert.deepEqual(toldApart([t('Trailer (Plex)', 144), t('Trailer 3 (Plex)', 150), t('Trailer (Plex)', 65), t('Trailer (Plex)', null)]).map((x) => x.name), ['Trailer (Plex) · 2:24', 'Trailer 3 (Plex)', 'Trailer (Plex) · 1:05', 'Trailer (Plex)']);
 });

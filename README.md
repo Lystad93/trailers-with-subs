@@ -155,6 +155,9 @@ The same trailer from two sources is listed once, from the first of them: two wi
 the same length to the second. YouTube's lengths are only known with a `YOUTUBE_API_KEY`.
 Each trailer also has a description and a picture, for apps that show them.
 
+TMDB also lists ads as trailers ("Tickets On Sale Now"). When a title has an English video that is called a trailer, only
+the English ones called trailer or teaser are used.
+
 TMDB lists YouTube Shorts (upright phone videos) among a film's trailers. On a TV they are a narrow
 strip and they seldom have captions, so a Short is only listed when its group has no ordinary
 trailer, and then last, marked "Short". The addon asks YouTube which videos are Shorts
