@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './tmp-cache.js';
-import { checkRegions, watchableIn, resetRegionsForTests } from '../src/regions.js';
+import { checkRegions, secondsOf, lengthOf, watchableIn, resetRegionsForTests } from '../src/regions.js';
 import { isBlocked, isBlockedForViewer } from '../src/blocked.js';
 
 test('allowed and blocked country lists', () => {
@@ -19,11 +19,13 @@ test('one request for all videos, once; blocked and missing ones are noted', asy
   const calls = [];
   const fetchImpl = async (url, opts) => {
     calls.push({ url: new URL(url), opts });
-    return { ok: true, status: 200, json: async () => ({ items: [{ id: 'openToAll01', contentDetails: {} }, { id: 'usaOnly0001', contentDetails: { regionRestriction: { allowed: ['US'] } } }, { id: 'swedenOnly1', contentDetails: { regionRestriction: { allowed: ['SE'] } } }, { id: 'norwayOnly1', contentDetails: { regionRestriction: { blocked: ['SE'] } } }] }) };
+    return { ok: true, status: 200, json: async () => ({ items: [{ id: 'openToAll01', contentDetails: { duration: 'PT2M26S' } }, { id: 'usaOnly0001', contentDetails: { regionRestriction: { allowed: ['US'] } } }, { id: 'swedenOnly1', contentDetails: { regionRestriction: { allowed: ['SE'] } } }, { id: 'norwayOnly1', contentDetails: { regionRestriction: { blocked: ['SE'] } } }] }) };
   };
   const options = { key: 'test-key', viewer: 'NO', server: 'SE', fetchImpl };
   const ids = ['openToAll01', 'usaOnly0001', 'swedenOnly1', 'norwayOnly1', 'removed0001'];
   assert.equal(await checkRegions(ids, options), true);
+  assert.deepEqual([lengthOf('openToAll01'), lengthOf('usaOnly0001')], [146, null]);
+  assert.deepEqual(['PT1H2M3S', 'PT45S', 'P1D', undefined].map(secondsOf), [3723, 45, null, null]);
   assert.deepEqual(ids.map(isBlocked), [false, true, false, true, true]);
   assert.deepEqual(ids.map(isBlockedForViewer), [false, true, true, false, true]);
   await checkRegions(ids, options);

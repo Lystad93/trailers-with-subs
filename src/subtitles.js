@@ -82,6 +82,14 @@ export function cuesToSrt(cues) {
   return cues.map((c, i) => `${i + 1}\n${srtTime(c.start)} --> ${srtTime(c.end)}\n${c.lines.join('\n')}\n`).join('\n');
 }
 
+const escapeVtt = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** WebVTT for an HLS playlist, with line breaks every player reads (Apple's own files use a bare CR, which ffmpeg drops); `clock` is the X-TIMESTAMP-MAP line that ties its times to the picture. */
+export function cuesToVtt(cues, clock) {
+  const body = cues.map((c) => `${srtTime(c.start).replace(',', '.')} --> ${srtTime(c.end).replace(',', '.')}\n${c.lines.map(escapeVtt).join('\n')}\n`);
+  return `WEBVTT\n${clock}\n\n${body.join('\n')}`;
+}
+
 export function vttToSrt(vtt) {
   const cues = cleanCues(parseVtt(vtt));
   return { srt: cuesToSrt(cues), count: cues.length };
