@@ -54,7 +54,7 @@ if (imdb) {
     console.error(`\nFAILED: ${err.message}`);
     process.exit(1);
   });
-  console.log(`${plex ? 'Plex' : 'Apple TV'}: ${found.map((t) => `${t.name} (${plex ? 'no subtitle track' : t.text === 'no' ? 'Norwegian subtitles' : t.text ? 'English subtitles, to be translated' : 'no subtitles, captions are made here'})`).join('; ') || 'no usable trailer, YouTube is used for this title'} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+  console.log(`${plex ? 'Plex' : 'Apple TV'}: ${found.map((t) => `${t.name} (${plex ? 'no subtitle track' : t.text === 'no' ? 'Norwegian subtitles' : t.text === 'burned' ? 'Norwegian text in the picture' : t.text ? 'English subtitles, to be translated' : 'no subtitles, captions are made here'})`).join('; ') || 'no usable trailer, YouTube is used for this title'} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
   if (!found.length) process.exit(1);
   videoId = found[0].videoId;
 }
@@ -63,10 +63,10 @@ for (const i of shown) console.log(`Route "${routeStatus()[i].name}": ${baseArgs
 let failed = false;
 if (imdb && !options.some((o) => ['plex', 'mkv', 'burn'].includes(o))) {
   try {
-    const { streams, duration, vtt } = await appleStream(videoId, profile);
+    const { streams, duration, vtt, burned } = await appleStream(videoId, profile);
     console.log(`\nResult: ${streams.video.size} ${streams.video.codecs}, ${Math.round(duration)}s, played straight from Apple; ${vtt ? vtt.split(' --> ').length - 1 : 0} Norwegian subtitle lines`);
-    console.log(vtt ? 'OK: the trailer has Norwegian subtitles.' : 'The trailer plays WITHOUT subtitles: see the warnings above.');
-    failed = !vtt;
+    console.log(burned ? 'OK: the trailer has Norwegian text in the picture, so none is added.' : vtt ? 'OK: the trailer has Norwegian subtitles.' : 'The trailer plays WITHOUT subtitles: see the warnings above.');
+    failed = !vtt && !burned;
   } catch (err) {
     console.error(`\nFAILED: ${err.message}`);
     failed = true;

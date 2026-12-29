@@ -129,13 +129,14 @@ const sameTrailer = (a, b) => {
   return apart <= 1 || (apart <= 6 && /\d/.test(a.name) && a.name.toLowerCase() === b.name?.toLowerCase());
 };
 
-/** Lists the same trailer once. The first one stays, unless a later one is in 4K, which then takes its place. */
+/** Lists the same trailer once. The first one stays, unless a later one is in 4K, which then takes its place.
+ * One with Norwegian text in the picture stays too: it always has its text. */
 export function withoutRepeats(list, { trusted = () => true } = {}) {
   const kept = [];
   for (const t of list) {
-    const at = kept.findIndex((k) => sameTrailer(k, t));
+    const at = kept.findLastIndex((k) => sameTrailer(k, t));
     if (at < 0) kept.push(t);
-    else if (t.uhd && !kept[at].uhd && trusted(t)) kept[at] = t;
+    else if (t.uhd && !kept[at].uhd && trusted(t)) kept[at].burned ? kept.push(t) : (kept[at] = t);
   }
   return kept;
 }
@@ -229,7 +230,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const fromApple = await Promise.race([appleJob, new Promise((r) => (appleTimer = setTimeout(() => r(null), left(deadline === Infinity ? 15000 : 2500))))]); // nobody waits when there is no deadline
   clearTimeout(appleTimer);
   if (!fromApple) partial = true; // it finishes in the background
-  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no', uhd: Boolean(t.uhd) && canShow4k, lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, name: shortName(t.name, data) }));
+  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no' || t.text === 'burned', burned: t.text === 'burned', uhd: Boolean(t.uhd) && canShow4k, lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, name: shortName(t.name, data) }));
 
   // Plex's trailers have no subtitle track. They go before YouTube's when captions can be made for them,
   // when YouTube cannot be reached, and when nothing else here can have Norwegian text. Without captions
@@ -276,7 +277,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // The quick sources come first, but one of the places in the list goes to a 4K trailer when there is one.
   const surely = (t) => t.texted || ready(t.videoId, config.auto);
   const playable4k = pool.filter((t) => t.uhd && shortOnes.get(t.videoId) !== true && !noSubs(t.videoId, config.auto)?.none && (isDirect(t.videoId) || !down()));
-  const best = config.first === 'uhd' && config.maxSub > 0 ? playable4k.find(surely) || playable4k[0] : null;
+  const best = config.first === 'uhd' && config.maxSub > 0 ? playable4k.find(surely) || pool.find((t) => t.burned) || playable4k[0] : null;
   if (best) pool = [best, ...pool.filter((t) => t !== best)];
   const uhdAt = pool.findIndex((t) => t.uhd);
   if (uhdAt >= config.maxSub && config.maxSub > 1) pool.splice(config.maxSub - 1, 0, ...pool.splice(uhdAt, 1));
@@ -333,7 +334,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // The 4K trailer goes before everything else. Once its text is ready, the Norwegian ones are not needed.
   const top = sub.filter((t) => t === best);
   const others = sub.filter((t) => t !== best);
-  const norwegian = top.length && surely(best) && !plexAnyway ? [] : nordic;
+  const norwegian = top.length && best.uhd && surely(best) && !plexAnyway ? [] : nordic;
   const out = [...top, ...(config.first === 'sub' ? [...others, ...norwegian] : [...norwegian, ...others]), ...last];
   // The dub search was skipped or is still running: worth asking again soon.
   if (partial) out.partial = true;

@@ -63,13 +63,14 @@ async function prepare(videoId, profile, deps) {
   try {
     const info = await (deps.getInfo || getAppleInfo)(videoId);
     const subtitles = async () => {
+      if (info.burned) return { how: 'Norwegian text is in the picture already' };
       const text = await norwegianSubtitles(videoId, info, profile.auto, deps);
       return { how: text.how, vtt: text.srt ? cuesToVtt(parseVtt(text.srt), await appleClock(info, { fetchImpl: deps.fetchImpl })) : null };
     };
     // Together: the text is what takes long.
     const [picked, { vtt = null, how }] = await Promise.all([pickedFrom(info, profile, deps), Promise.race([subtitles(), late])]);
-    log[vtt ? 'info' : 'warn'](`${videoId}: played straight from Apple TV in ${picked.streams.video.size} ${picked.streams.video.codecs}, ${vtt ? `subtitles: ${how}` : `without subtitles (${how || 'none could be had'})`} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
-    return { streams: picked.streams, duration: picked.duration, vtt };
+    log[vtt || info.burned ? 'info' : 'warn'](`${videoId}: played straight from Apple TV in ${picked.streams.video.size} ${picked.streams.video.codecs}, ${vtt ? `subtitles: ${how}` : `without subtitles (${how || 'none could be had'})`} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+    return { streams: picked.streams, duration: picked.duration, vtt, burned: Boolean(info.burned) };
   } finally {
     clearTimeout(timer);
   }
@@ -77,7 +78,7 @@ async function prepare(videoId, profile, deps) {
 
 /** { streams, duration, vtt } for a trailer; vtt is null when there is no Norwegian text (yet). */
 export const appleStream = (videoId, profile, deps = {}) =>
-  kept.wrap(`${videoId}.${profile.q}.${profile.codec}.${profile.auto}`, (v) => (v.vtt ? HOUR : 1000), () => prepare(videoId, profile, deps));
+  kept.wrap(`${videoId}.${profile.q}.${profile.codec}.${profile.auto}`, (v) => (v.vtt || v.burned ? HOUR : 1000), () => prepare(videoId, profile, deps));
 
 export const resetStreamsForTests = () => kept.store.clear();
 

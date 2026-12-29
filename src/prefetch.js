@@ -126,7 +126,9 @@ export async function runPrefetch({
     try {
       // The dub search is for the trailer list only; it would cost YouTube searches here.
       const trailers = await find(title.type, title.id, { ...config, search: 'off' }, { tmdbKey: env.tmdbKey });
-      trailer = trailers.find((t) => t.mode === 'sub');
+      const subbed = trailers.filter((t) => t.mode === 'sub');
+      // Text in the picture needs nothing, but a 4K trailer after it does.
+      trailer = (subbed[0]?.burned && !subbed[0].uhd && subbed.find((t) => t.uhd && !t.burned)) || subbed[0];
     } catch (err) {
       fail(title.title, err.message);
       continue;
@@ -138,7 +140,7 @@ export async function runPrefetch({
     const { videoId } = trailer;
     if (handled.has(videoId)) continue;
     handled.add(videoId);
-    if (await readSubCache(videoId, config.auto)) {
+    if (trailer.burned || (await readSubCache(videoId, config.auto))) {
       counts.ready++;
       continue;
     }
