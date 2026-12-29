@@ -76,20 +76,27 @@ async function askWikidata(params, fetchImpl) {
 }
 
 /** { kind: 'movie' | 'show', id } for a title, or null when Wikidata has no Apple TV id for it. */
-export function findAppleId({ imdb, tmdbType, tmdbId }, fetchImpl = fetch) {
+export function findAppleId({ imdb, tmdbType, tmdbId, wikidataId }, fetchImpl = fetch) {
   const tmdb = tmdbId ? `${tmdbType === 'movie' ? 'P4947' : 'P4983'}=${tmdbId}` : '';
   return ids.wrap(imdb || tmdb, (v) => (v ? 90 : 3) * DAY, async () => {
-    const statements = [imdb && `P345=${imdb}`, tmdb].filter(Boolean).join('|');
-    const found = await askWikidata({ action: 'query', list: 'search', srsearch: `haswbstatement:${statements}`, srlimit: '3', srprop: '' }, fetchImpl);
     const kinds = [['movie', 'P9586'], ['show', 'P9751']];
     if (tmdbType === 'tv') kinds.reverse();
-    for (const { title } of found.query?.search || []) {
+    const idOf = async (entity) => {
       for (const [kind, property] of kinds) {
-        const { claims } = await askWikidata({ action: 'wbgetclaims', entity: title, property }, fetchImpl);
+        const { claims } = await askWikidata({ action: 'wbgetclaims', entity, property }, fetchImpl);
         const values = (claims?.[property] || []).filter((c) => c.rank !== 'deprecated').map((c) => c.mainsnak?.datavalue?.value);
         const id = values.find((v) => TITLE_ID.test(v));
         if (id) return { kind, id };
       }
+      return null;
+    };
+    // TMDB often knows the Wikidata entry, which saves the search.
+    if (/^Q\d+$/.test(wikidataId || '')) return idOf(wikidataId);
+    const statements = [imdb && `P345=${imdb}`, tmdb].filter(Boolean).join('|');
+    const found = await askWikidata({ action: 'query', list: 'search', srsearch: `haswbstatement:${statements}`, srlimit: '3', srprop: '' }, fetchImpl);
+    for (const { title } of found.query?.search || []) {
+      const hit = await idOf(title);
+      if (hit) return hit;
     }
     return null;
   });

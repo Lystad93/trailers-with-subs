@@ -122,7 +122,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // Apple TV is asked while the rest is looked up. Not for a Norwegian film, which needs no subtitles.
   const appleJob =
     apple && config.sub && config.maxSub > 0 && !NO_LANGS.has(data.originalLanguage)
-      ? apple({ imdb: parseStremioId(id)?.imdb, ...target }, { max: config.maxSub, translate: config.auto && Boolean(translatorName()) }).catch((err) => {
+      ? apple({ imdb: parseStremioId(id)?.imdb, wikidataId: data.wikidataId, ...target }, { max: config.maxSub, translate: config.auto && Boolean(translatorName()) }).catch((err) => {
           log.debug(`no Apple TV trailers for ${id}: ${err.message}`);
           return [];
         })

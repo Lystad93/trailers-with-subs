@@ -101,6 +101,12 @@ test('from IMDb id to trailers, asked once', async () => {
   assert.equal(calls.length, asked);
 });
 
+test('the Wikidata id from TMDB saves the search', async () => {
+  const { fetchImpl, calls } = fakeWeb([...WIKIDATA, ['tv.apple.com', pageOf(CLIPS)], ['playlist.m3u8', FULL]]);
+  assert.equal((await findAppleTrailers({ ...TITLE, wikidataId: 'Q101096725' }, { fetchImpl })).length, 2);
+  assert.ok(calls.every((u) => !u.includes('list=search')));
+});
+
 test('English subtitles count only when they can be translated; without either there is nothing', async () => {
   const web = (subs) => fakeWeb([...WIKIDATA, ['tv.apple.com', pageOf(CLIPS)], ['playlist.m3u8', masterOf(subs)]]);
   assert.deepEqual((await findAppleTrailers(TITLE, { max: 1, translate: true, ...web([sub('en')]) })).map((t) => t.text), ['en']);
@@ -130,7 +136,7 @@ test('playlists are only fetched from Apple', async () => {
 const tmdb = async (url) => {
   const body = {
     '/3/find/tt11280740': { movie_results: [], tv_results: [{ id: 95396 }] },
-    '/3/tv/95396': { name: 'Severance', original_name: 'Severance', original_language: 'en', first_air_date: '2022-02-17', genres: [], translations: { translations: [] }, videos: { results: ['ENtrailer01', 'ENtrailer02'].map((key) => ({ key, iso_639_1: 'en', site: 'YouTube', type: 'Trailer', name: 'Official Trailer', official: true })) } },
+    '/3/tv/95396': { name: 'Severance', external_ids: { wikidata_id: 'Q101096725' }, original_name: 'Severance', original_language: 'en', first_air_date: '2022-02-17', genres: [], translations: { translations: [] }, videos: { results: ['ENtrailer01', 'ENtrailer02'].map((key) => ({ key, iso_639_1: 'en', site: 'YouTube', type: 'Trailer', name: 'Official Trailer', official: true })) } },
   }[url.pathname];
   return { ok: Boolean(body), status: body ? 200 : 404, json: async () => body };
 };
@@ -141,7 +147,7 @@ test('Apple goes before the English YouTube trailers, which fill the rest', asyn
   let asked;
   const one = async (...args) => ((asked = args), [{ videoId: 'apple-trailertwotrailer', name: 'Trailer 2', text: 'no', lang: 'en' }]);
   assert.deepEqual((await list(one)).map((t) => t.videoId), ['apple-trailertwotrailer', 'ENtrailer01']);
-  assert.deepEqual(asked, [{ imdb: 'tt11280740', tmdbType: 'tv', tmdbId: 95396 }, { max: 2, translate: false }]);
+  assert.deepEqual(asked, [{ imdb: 'tt11280740', wikidataId: 'Q101096725', tmdbType: 'tv', tmdbId: 95396 }, { max: 2, translate: false }]);
   assert.deepEqual((await list(async () => [])).map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);
   const failed = await list(async () => { throw new Error('HTTP 403'); });
   assert.deepEqual(failed.map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);
