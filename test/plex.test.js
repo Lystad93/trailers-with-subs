@@ -163,16 +163,18 @@ test('a series has the trailers of its newest seasons, without spots and title s
   const own = [extra(55371, 'The Bear', 100), extra(55372, 'The Bear (Teaser)', 60)];
   const five = [extra(55373, 'The Bear: Season 5', 110), extra(55374, 'The Bear: Season 5 Teaser 2', 148), extra(55375, 'The Bear: Season 5 Opening Title Sequence', 78), extra(55376, 'The Bear: Season 5 Cast Reveal', 52)];
   const { fetchImpl, calls } = fakePlex({
-    'bear/children': [200, { MediaContainer: { Metadata: [0, 1, 3, 4, 5, 6].map((index) => ({ index, ratingKey: `s${index}` })) } }],
+    'bear/children': [200, { MediaContainer: { Metadata: [0, 1, 2, 3, 4, 5, 6].map((index) => ({ index, ratingKey: `s${index}` })) } }],
     'bear/extras': [200, { MediaContainer: { Metadata: own } }],
     's6/extras': [200, { MediaContainer: {} }],
     's5/extras': [200, { MediaContainer: { Metadata: five } }],
+    's3/extras': [200, { MediaContainer: { Metadata: [extra(55379, 'The Bear: Season 3 Recap', 326)] } }],
+    's2/extras': [200, { MediaContainer: {} }],
     's4/extras': [200, { MediaContainer: { Metadata: [extra(55377, 'The Bear: Season 4 Teaser', 70), extra(55378, 'One Last Service', 80)] } }],
   });
   const series = async (url, o) => (String(url).includes('type=2') ? { ok: true, status: 200, json: async () => ({ MediaContainer: { Metadata: [{ ratingKey: 'bear', title: 'The Bear' }] } }) } : fetchImpl(url, o));
   const list = await findPlexTrailers({ imdb: 'tt14452776', tmdbType: 'tv' }, { max: 8, fetchImpl: series });
-  assert.deepEqual(list.map((t) => [t.season, t.name]), [[5, 'Trailer'], [4, 'Trailer'], [null, 'Trailer']], 'the only full one of season 4 names no season');
-  assert.ok(!calls.some((c) => /s[013]\/extras/.test(c.url)), 'the three newest only');
+  assert.deepEqual(list.map((t) => [t.season, t.name]), [[5, 'Trailer'], [4, 'Trailer'], [3, 'Recap'], [null, 'Trailer']], 'the only full one of season 4 names no season');
+  assert.ok(!calls.some((c) => /s[01]\/extras/.test(c.url)), 'the five newest only');
   resetPlexForTests();
   const broken = async (url, o) => (/children/.test(url) ? { ok: false, status: 500, json: async () => ({}) } : series(url, o));
   const rest = await findPlexTrailers({ imdb: 'tt14452776', tmdbType: 'tv' }, { max: 8, fetchImpl: broken });

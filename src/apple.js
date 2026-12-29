@@ -47,7 +47,7 @@ let storeState = calm();
 
 const country = () => env.viewerCountry.toLowerCase();
 
-async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => res.text(), state = tvState, name = 'Apple TV', now = false } = {}) {
+async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => res.text(), state = tvState, name = 'Apple TV', now = false, mayRefuse = false } = {}) {
   const { protocol, hostname } = new URL(url);
   if (protocol !== 'https:' || !hosts.test(hostname)) throw new Error(`unexpected address for an Apple TV trailer: ${hostname}`);
   return by.run(async () => {
@@ -55,7 +55,7 @@ async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => re
     let status = 0;
     try {
       const res = await fetchImpl(url, { headers: { 'user-agent': BROWSER }, signal: AbortSignal.timeout(8000) });
-      status = res.status;
+      status = res.status === 403 && mayRefuse ? 404 : res.status;
       if (status !== 404 && !res.ok) throw new Error(`HTTP ${status}`);
       const body = status === 404 ? null : await read(res);
       state.failures = 0;
@@ -307,12 +307,13 @@ async function usableTrailers(html, { max, translate, captions, abroad, fetchImp
   const out = [];
   const thumbnail = pictureOf(html);
   const listed = trailersOnPage(html).map((t) => ({ ...t, home: true }));
+  // The recap goes last: the one we know of (Slow Horses, 2026-12-29) is refused while the trailers beside it are not.
   const queue = [...listed.filter((t) => !t.recap).slice(0, max + 1), ...listed.filter((t) => t.recap).slice(0, 1)];
   for (const t of queue) {
     if (out.length >= max) break;
     let master;
     try {
-      master = parseMaster(await playlist(t.url, fetchImpl, { hosts: MASTER_HOSTS }), t.url);
+      master = parseMaster(await playlist(t.url, fetchImpl, { hosts: MASTER_HOSTS, mayRefuse: t.recap }), t.url);
     } catch (err) {
       if (/^Apple TV: /.test(err.message)) throw err; // not answered, as opposed to not usable
       log.debug(`${t.videoId}: ${err.message}`);

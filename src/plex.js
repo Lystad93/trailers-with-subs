@@ -15,6 +15,7 @@ const METADATA = 'https://metadata.provider.plex.tv/library/metadata';
 const FILE_HOST = 'video.internetvideoarchive.net';
 const MIN_SECONDS = 45; // shorter ones are spots
 const MAX_SECONDS = 300;
+const MAX_RECAP_SECONDS = 600;
 const NOT_TRAILER = /\b(featurette|interview|behind the scenes|making of|opening look|title sequence|cast (?:reveal|announcement))\b/i;
 const LESSER = /\b(teaser|sneak peek|look|announcement|clip|home ent|theaters|brickified|subtitled)\b/i;
 
@@ -93,7 +94,7 @@ export function trailersIn(extras, film = '', season) {
     const url = https(media?.url, FILE_HOST);
     const seconds = Math.round(Number(extra?.duration) / 1000);
     const title = String(extra?.title || '');
-    if (extra?.subtype !== 'trailer' || !isPlex(videoId) || !url || NOT_TRAILER.test(title) || !(seconds >= MIN_SECONDS && seconds <= MAX_SECONDS)) continue;
+    if (extra?.subtype !== 'trailer' || !isPlex(videoId) || !url || NOT_TRAILER.test(title) || !(seconds >= MIN_SECONDS && seconds <= (RECAP.test(title) ? MAX_RECAP_SECONDS : MAX_SECONDS))) continue;
     // "Oppenheimer (Trailer 2)", just "Oppenheimer", or "The Batman: The Bat And The Cat (International Trailer)".
     // What follows the film's name says what it is.
     const bracket = /\(([^()]+)\)\s*$/.exec(title)?.[1];
@@ -108,7 +109,7 @@ export function trailersIn(extras, film = '', season) {
 
 // A series has the trailers of its seasons with the seasons (seen on 8 series, 2026-12-29). Each costs a request, so
 // only the newest are asked about; a season that is only announced has none yet.
-const SEASONS = 3;
+const SEASONS = 5;
 
 async function seasonTrailers(show, fetchImpl) {
   const seasons = (await metadata(`${show.ratingKey}/children`, fetchImpl)).filter((s) => s.index > 0 && /^[\w-]+$/.test(s.ratingKey || ''));

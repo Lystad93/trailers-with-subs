@@ -407,3 +407,17 @@ test('text in the picture goes first until the 4K one has its own', async () => 
   assert.deepEqual(await order(() => false), ['apple-burnedburned', 'apple-uhduhduhduhd']);
   assert.deepEqual(await order((v) => v === 'apple-uhduhduhduhd'), ['apple-uhduhduhduhd', 'apple-burnedburned']);
 });
+
+test('a recap Apple refuses costs neither the trailers beside it nor the next title', async () => {
+  const html = pageOf([clip('freshfreshfresh', 'Welcome Back: Season 2', 156), CLIPS[4]]).replace('"title":"Interview"', '"title":"Seasons 1–4 Recap"');
+  const web = (recap) => fakeWeb([...WIKIDATA, [`tv.apple.com/no/show/${SHOW}`, html], ['a=umc.cmc.bonusbonusbonus', recap], ['a=bonusbonusbonus', recap], ['playlist.m3u8', FULL]]);
+  const names = async (w) => (await findAppleTrailers(TITLE, { max: 8, ...w })).map((t) => t.name);
+  const refused = web(403);
+  assert.deepEqual(await names(refused), ['Welcome Back: Season 2', 'Daydream: Season 1']);
+  assert.ok(refused.calls.some((u) => u.includes('bonus')), 'it was asked for');
+  const asked = refused.calls.length;
+  await assert.rejects(getAppleInfo('apple-anotheranother', refused), /no longer has|HTTP|not/);
+  assert.ok(refused.calls.length > asked, 'Apple is not paused');
+  await resetAppleForTests();
+  assert.deepEqual(await names(web(FULL)), ['Welcome Back: Season 2', 'Daydream: Season 1', 'Seasons 1–4 Recap']);
+});

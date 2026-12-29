@@ -135,7 +135,7 @@ and `CACHE_MAX_GB` limits those. Plex has nothing above 1080p. Of the 57 titles 
 
 A series has trailers for its seasons, listed as *Sesong 2 · Trailer · 4K · 🇳🇴 Tekst*. The newest season comes first, apart from the
 4K trailer above. When there are more trailers than fit, every season gets one before any gets a second. Recaps go last, as
-*Oppsummering*; they are rare. The seasons come from Apple TV (its own series), Plex (the three newest seasons) and TMDB's
+*Oppsummering*; they are rare. The seasons come from Apple TV (its own series), Plex (the five newest seasons) and TMDB's
 YouTube videos (the eight newest).
 
 ## Plex
