@@ -113,6 +113,11 @@ export const env = {
   geminiTimeoutMs: num(process.env.GEMINI_TIMEOUT_MS, 20000),
   libreUrl: (process.env.LIBRETRANSLATE_URL || '').trim(),
   libreKey: (process.env.LIBRETRANSLATE_API_KEY || '').trim(),
+  // Speech recognition for trailers without any captions: tinyasr, whisper or off.
+  asrEngine: (process.env.CAPTIONS_ENGINE || 'off').trim().toLowerCase(),
+  asrDir: process.env.CAPTIONS_DIR || '/opt/asr',
+  asrThreads: Math.max(1, num(process.env.CAPTIONS_THREADS, 2)),
+  asrTimeoutMs: num(process.env.CAPTIONS_TIMEOUT_SECONDS, 600) * 1000,
 };
 
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 };

@@ -135,7 +135,7 @@ export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
   return memo.wrap(`title:${tmdbType}:${tmdbId}`, titleTtl, async () => {
     const details = await tmdbGet(
       `/${tmdbType}/${tmdbId}`,
-      { language: 'en-US', append_to_response: 'videos,translations,external_ids', include_video_language: VIDEO_LANGS },
+      { language: 'en-US', append_to_response: 'videos,translations,external_ids,credits', include_video_language: VIDEO_LANGS },
       key,
       fetchImpl
     );
@@ -170,6 +170,8 @@ export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
       ended: ['Ended', 'Canceled'].includes(details.status),
       imdbId: details.external_ids?.imdb_id || null,
       originalLanguage: orig || null,
+      plot: details.overview || '',
+      cast: (details.credits?.cast || []).slice(0, 12).map((c) => ({ name: c.name || '', role: c.character || '' })).filter((c) => c.name),
       genres: (details.genres || []).map((g) => g.id),
       videos,
     };

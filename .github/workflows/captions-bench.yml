@@ -1,0 +1,68 @@
+# Builds the speech recognition comparison on an ARM machine, like the VPS, and runs it on one
+# sample: music, then a speech. Shows that both engines work, not which one is better on trailers.
+name: Captions comparison
+
+on:
+  push:
+    paths: ['asr/**', 'src/captions.js', 'Dockerfile', '.github/workflows/captions-bench.yml']
+
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: docker build -f asr/bench/Dockerfile -t captions-bench .
+      - run: |
+          mkdir sample && chmod 777 sample
+          curl -fsSL -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/samples/jfk.wav
+          docker run --rm -v "$PWD:/w" --entrypoint ffmpeg captions-bench -v error \
+            -f lavfi -i "aevalsrc='0.25*sin(2*PI*220*t)*(1+sin(2*PI*2*t))/2+0.2*sin(2*PI*330*t)+0.15*sin(2*PI*(110+55*floor(mod(t,4)))*t)':d=12:s=16000" \
+            -i /w/jfk.wav -filter_complex "[1:a]aresample=16000,aformat=channel_layouts=mono[b];[0:a]aformat=channel_layouts=mono[a];[a][b]concat=n=2:v=0:a=1" \
+            -f matroska /w/sample/jfk.audio
+          printf 'WEBVTT\n\n00:00:12.300 --> 00:00:14.600\nAnd so, my fellow Americans,\n\n00:00:15.300 --> 00:00:19.800\nask not what your country can do for you.\n\n00:00:20.100 --> 00:00:22.700\nAsk what you can do for your country.\n' > sample/jfk.vtt
+          echo '{"id":"jfk","title":"Music, then Kennedy","duration":23}' > sample/jfk.json
+      - run: docker run --rm --cpus 2 -v "$PWD/sample:/data/captions-bench" captions-bench
+      - run: cat sample/texts.md
+      # Fast speech without pauses, and music alone: whether the word times hold, and nothing is made up.
+      - run: |
+          cat > sample/try.sh <<'X'
+          cd /tmp; M=/opt/asr/models; PATH=/opt/asr/bin:$PATH
+          ffmpeg -v error -stream_loop 5 -i /w/jfk.audio -af "atrim=0:138,aselect='gt(mod(t,23),12)',asetpts=N/SR/TB,atempo=1.5" -ac 1 -ar 16000 -f f32le -y dense
+          ffmpeg -v error -t 11 -i /w/jfk.audio -ac 1 -ar 16000 -f f32le -y music
+          ffmpeg -v error -i /w/jfk.audio -ac 1 -ar 16000 -f f32le -y both
+          for f in both dense music; do
+            echo "== $f"
+            whisper-words $M/ggml-small.en.bin $M/ggml-silero-v6.2.0.bin 2 < $f | tr -d '\n'; echo
+            tinyasr-cli $M/en-ru-uk.tzf $M/silero_vad.onnx en 2 < $f | tr -d '\n'; echo
+          done
+          X
+          docker run --rm --cpus 2 -v "$PWD/sample:/w" --entrypoint sh captions-bench /w/try.sh
+
+  # The addon's own image, compiled for ARM on an ordinary machine as build.yml does it, then used.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: addon:arm
+          cache-from: type=gha
+      - run: |
+          curl -fsSL -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/samples/jfk.wav
+          echo "import { transcribe, wordsToCues, ENGINES } from '/app/src/captions.js'; import { env } from '/app/src/env.js'; const { words } = await transcribe('/w/jfk.wav', '/tmp'); console.log(env.asrEngine, process.arch, wordsToCues(words)); if (words.length !== 22) process.exit(1);" > try.mjs
+          docker run --rm --platform linux/arm64 -v "$PWD:/w" --entrypoint node addon:arm /w/try.mjs
