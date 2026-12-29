@@ -246,6 +246,15 @@ export function rememberTitle(videos, type, id, config) {
   }
 }
 
+/** What TMDB says about the title this video was last offered for, or null. */
+export async function titleDataOf(videoId, { tmdbKey, fetchImpl } = {}) {
+  const title = titleOf.get(videoId);
+  if (!title) return null;
+  const key = title.config?.tmdb || tmdbKey;
+  const target = await resolveTmdb(title.type, title.id, key, fetchImpl);
+  return target ? getTitleData(target.tmdbType, target.tmdbId, key, fetchImpl) : null;
+}
+
 /**
  * Another trailer of the title this video was offered for: { trailer, config }, or null. For a
  * link that turns out to be blocked, since players keep the old list for up to a day.

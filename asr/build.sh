@@ -1,0 +1,38 @@
+#!/bin/sh
+# Builds one engine and fetches its model into /opt/asr: build.sh tinyasr|whisper
+# Everything is pinned and checked, so an image built later is the same.
+set -eu
+TINYASR=c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+WHISPER=v1.9.6
+OUT=/opt/asr
+mkdir -p $OUT/bin $OUT/models /src
+fetch() { curl -fsSL --retry 3 -o "$1" "$2"; }
+
+case "$1" in
+tinyasr)
+  # Only the code: the whole repository is over 1 GB of models.
+  git clone -q --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr /src/tinyasr
+  git -C /src/tinyasr sparse-checkout set --no-cone /src/ /include/ /Cargo.toml /LICENSE /README.md
+  git -C /src/tinyasr checkout -q $TINYASR
+  (cd /src/tinyasr-cli && cargo build --release)
+  cp /src/tinyasr-cli/target/release/tinyasr-cli $OUT/bin/
+  for m in en-ru-uk.tzf silero_vad.onnx; do
+    fetch /tmp/$m.gz "https://raw.githubusercontent.com/dkaraush/tinyasr/$TINYASR/models/$m.gz"
+    gunzip -c /tmp/$m.gz > $OUT/models/$m
+  done
+  ;;
+whisper)
+  git clone -q --depth 1 --branch $WHISPER https://github.com/ggml-org/whisper.cpp /src/whisper.cpp
+  # The Oracle ARM machines (Neoverse N1) have these two; without them it is several times slower.
+  arch=""
+  [ "$(uname -m)" = aarch64 ] && arch="-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16"
+  cmake -S /src/whisper.cpp -B /src/whisper-build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF $arch \
+    -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF > /dev/null
+  cmake --build /src/whisper-build -j 2 --target whisper-cli
+  cp /src/whisper-build/bin/whisper-cli $OUT/bin/
+  fetch $OUT/models/ggml-small.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin
+  echo "db8a495a91d927739e50b3fc1cc4c6b8f6c2d022  $OUT/models/ggml-small.en.bin" | sha1sum -c -
+  # The voice detector whisper.cpp keeps for its own tests is the real one.
+  cp /src/whisper.cpp/models/for-tests-silero-v6.2.0-ggml.bin $OUT/models/ggml-silero-v6.2.0.bin
+  ;;
+esac
