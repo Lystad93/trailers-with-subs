@@ -13,7 +13,7 @@ export const DEFAULTS = Object.freeze({
   search: 'family', // off | family | all: search YouTube for Norwegian dubs TMDB does not know
   q: 1080, // max height: 720 | 1080 | 1440 | 2160
   codec: 'h264', // h264 (plays everywhere, max 1080p on YouTube) | vp9 (VP9 up to 4K, never AV1) | any (best VP9/AV1, up to 4K)
-  first: 'no', // which group comes first: no | sub
+  first: 'uhd', // what comes first: uhd (a 4K trailer that gets Norwegian subtitles, then Norwegian trailers) | no | sub
   applestream: true, // Apple TV trailers as a playlist: the player fetches the picture from Apple, only the text comes from here
   ytno: true, // Norwegian trailers as plain YouTube ids: the app plays them straight from YouTube, nothing is downloaded
   yt: false, // also list plain YouTube entries (Stremio's YouTube player, no added subtitles)
@@ -23,7 +23,7 @@ const ENUMS = {
   subs: ['burn', 'soft'],
   search: ['off', 'family', 'all'],
   codec: ['h264', 'vp9', 'any'],
-  first: ['no', 'sub'],
+  first: ['uhd', 'no', 'sub'],
 };
 const QUALITIES = [480, 720, 1080, 1440, 2160];
 

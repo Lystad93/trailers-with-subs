@@ -14,6 +14,7 @@ import { findAppleTrailers } from './apple.js';
 import { appleStream } from './applestream.js';
 import { findPlexTrailers } from './plex.js';
 import { baseArgs, routeNumber, routeStatus } from './ytdlp.js';
+import { captionsOn } from './captions.js';
 import { translatorName } from './translate.js';
 
 const arg = process.argv[2] || '';
@@ -48,12 +49,12 @@ if (imdb) {
   const plex = options.includes('plex');
   const ask = plex
     ? findPlexTrailers({ imdb, tmdbType: 'movie' }).then(async (l) => (l.length ? l : findPlexTrailers({ imdb, tmdbType: 'tv' })))
-    : findAppleTrailers({ imdb }, { translate: Boolean(translatorName()) });
+    : findAppleTrailers({ imdb }, { translate: Boolean(translatorName()), captions: captionsOn() });
   const found = await ask.catch((err) => {
     console.error(`\nFAILED: ${err.message}`);
     process.exit(1);
   });
-  console.log(`${plex ? 'Plex' : 'Apple TV'}: ${found.map((t) => `${t.name} (${plex ? 'no subtitle track' : t.text === 'no' ? 'Norwegian subtitles' : 'English subtitles, to be translated'})`).join('; ') || 'no usable trailer, YouTube is used for this title'} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+  console.log(`${plex ? 'Plex' : 'Apple TV'}: ${found.map((t) => `${t.name} (${plex ? 'no subtitle track' : t.text === 'no' ? 'Norwegian subtitles' : t.text ? 'English subtitles, to be translated' : 'no subtitles, captions are made here'})`).join('; ') || 'no usable trailer, YouTube is used for this title'} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
   if (!found.length) process.exit(1);
   videoId = found[0].videoId;
 }

@@ -76,7 +76,13 @@ trailers, and the addon reads each one's playlist and looks at its subtitle trac
 
 1. Norwegian (`nb` or `no`): that track is used as it is. No translation.
 2. Only English: it is translated like YouTube's, when a translator is set up.
-3. Neither: the title uses YouTube as before.
+3. Neither: captions are made from Apple's sound (see [Captions for trailers without any](#captions-for-trailers-without-any))
+   when that is on and the trailer is in English. The sound is a separate file of about 3 MB, so this is the quickest source
+   for it. It is fetched once per trailer. Without captions, the title uses YouTube as before.
+
+Wikidata lacks most new films, so a film it has no Apple id for is looked up by name in Apple's public iTunes search. The
+year and the director or an actor have to fit. iTunes allows about 20 searches a minute; when many films wait, the rest are
+looked up the next time they are asked about, and answers are kept for days.
 
 The picture is H.264 up to 1080p with stereo AAC sound; with *Video codec* set to `vp9` or `any` and a higher
 resolution, Apple's 4K HEVC (SDR) is used. Spots under 45 seconds and featurettes are left out, and teasers when there is a full trailer.
@@ -103,6 +109,21 @@ docker exec -u node trailers-with-subs node src/selftest.js tt11280740
 
 Turn it off with `APPLE_TRAILERS=0`. The way to the trailers was learned from
 [trailers-ng](https://github.com/skoruppa/trailers-ng) and [TrailerDock](https://github.com/mclgoerg/trailerdock) (both MIT).
+
+## 4K
+
+Set *Max resolution* to 2160 and *Video codec* to `vp9` or `any`. With *Show first* at its default, a title's trailers are then
+listed like this:
+
+1. One 4K trailer that gets Norwegian subtitles, from Apple TV, else YouTube.
+2. Norwegian trailers. They are left out once the 4K trailer's subtitles are ready, and stay until then, since they always
+   have their text.
+3. The other subtitled trailers, quickest source first: Apple TV, Plex, YouTube.
+
+A YouTube trailer is not put first while YouTube refuses the server, nor is one known to have no text. When the 4K trailer cannot be played, the
+player is sent to another of the title's trailers. Apple's 4K takes no room on the server. YouTube's goes through it as a file,
+and `CACHE_MAX_GB` limits those. Plex has nothing above 1080p. Of the 57 titles on a list of new films in December 2026,
+23 had an Apple trailer (7 in 4K).
 
 ## Plex
 
@@ -201,7 +222,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | Danish or Swedish cinema trailers when there is no Norwegian one | on | Danish first, then Swedish |
 | English trailers with Norwegian subtitles | on | |
 | Max per group | 2 / 2 | |
-| Show first | Norwegian | Which group comes first. The first trailer is what the *Trailer* button plays |
+| Show first | 4K with Norwegian subtitles | What comes first: a 4K trailer that gets Norwegian subtitles, then Norwegian trailers (`uhd`); Norwegian trailers (`no`); or subtitled ones (`sub`). The first trailer is what the *Trailer* button plays. See [4K](#4k) |
 | Find Norwegian dubs on YouTube | animation & family | `off`, `family` or `all`. Only used when no Norwegian trailer is known. Searches are rate-limited and cached for 7 days |
 | How subtitles are shown | subtitle track | `soft` (a subtitle track, no re-encoding) or `burn` (burned into the picture, slow) |
 | Allow YouTube's translated / auto subtitles | on | Off = only Norwegian subtitles made by a person |

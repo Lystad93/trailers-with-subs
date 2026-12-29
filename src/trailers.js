@@ -9,6 +9,7 @@ import { noSubs } from './nosubs.js';
 import { findAppleTrailers } from './apple.js';
 import { findPlexTrailers, canCaption, isDirect, isPlex } from './plex.js';
 import { youtubeDown } from './ytdlp.js';
+import { hasSubs } from './media.js';
 import { translatorName } from './translate.js';
 
 export { normalizeTitle };
@@ -100,12 +101,13 @@ async function searchDubs(data, limit) {
 
 /**
  * The same trailer from two places, listed once: same language, and as long to the second. The first one
- * stays, and the list is in the order of preference. Lengths that are not known say nothing.
+ * stays, and the list is in the order of preference; one in 4K stays too when the first is not. Lengths
+ * that are not known say nothing.
  */
 export function withoutRepeats(list) {
   const kept = [];
   for (const t of list) {
-    if (!kept.some((k) => k.videoId === t.videoId || (k.seconds && t.seconds && k.lang === t.lang && Math.abs(k.seconds - t.seconds) <= 1))) kept.push(t);
+    if (!kept.some((k) => k.videoId === t.videoId || (Boolean(k.uhd) >= Boolean(t.uhd) && k.seconds && t.seconds && k.lang === t.lang && Math.abs(k.seconds - t.seconds) <= 1))) kept.push(t);
   }
   return kept;
 }
@@ -124,7 +126,7 @@ const NORDIC = {
 };
 const SHORT_HINT = /\b(vertical|shorts?)\b|#shorts/i;
 
-export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, shortsBudgetMs = 2000, deadline = Infinity, search = searchDubs, uploads = searchUploads, regions = checkRegions, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts, apple = env.appleTrailers ? findAppleTrailers : null, plex = env.plexTrailers ? findPlexTrailers : null, captions = canCaption, down = youtubeDown, plexAnyway = false } = {}) {
+export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, shortsBudgetMs = 2000, deadline = Infinity, search = searchDubs, uploads = searchUploads, regions = checkRegions, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts, apple = env.appleTrailers ? findAppleTrailers : null, plex = env.plexTrailers ? findPlexTrailers : null, captions = canCaption, down = youtubeDown, ready = hasSubs, plexAnyway = false } = {}) {
   // Time left before the answer must go out. The YouTube search and the Shorts check wait at
   // most this long; whatever they have not answered by then finishes in the background.
   const left = (ms) => Math.max(0, Math.min(ms, deadline - Date.now()));
@@ -138,7 +140,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // Apple TV is asked while the rest is looked up. Not for a Norwegian film, which needs no subtitles.
   const appleJob =
     apple && config.sub && config.maxSub > 0 && !NO_LANGS.has(data.originalLanguage)
-      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType }, { max: config.maxSub, translate: config.auto && Boolean(translatorName()), days: LIST_DAYS[titleStage(data)] }).catch((err) => {
+      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType, title: data.title, originalTitle: data.originalTitle, year: data.year, directors: data.directors, cast: data.cast }, { max: config.maxSub, translate: config.auto && Boolean(translatorName()), captions: config.auto && captions(), days: LIST_DAYS[titleStage(data)] }).catch((err) => {
           log.debug(`no Apple TV trailers for ${id}: ${err.message}`);
           return [];
         })
@@ -176,16 +178,18 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     if (!no.some((n) => n.videoId === v.key)) no.push({ videoId: v.key, mode: 'no', lang: 'no', label: noLabel(v.name, data), name: v.name || 'Trailer' });
   }
 
+  // 4K is shown when the settings ask for it. Text in the picture is only made in lower resolutions.
+  const canShow4k = config.q >= 2160 && config.codec !== 'h264' && config.subs === 'soft';
   let pool = [];
   if (config.sub && !norwegianFilm) {
     const langs = ['en', data.originalLanguage].filter((l, i, a) => l && !NO_LANGS.has(l) && a.indexOf(l) === i);
     pool = ranked.filter((v) => langs.includes(v.iso_639_1));
     if (!pool.length) pool = ranked.filter((v) => !v.iso_639_1);
     // English trailers first, then the ones in the film's own language; best ranked first within each.
-    pool.sort((a, b) => langs.indexOf(a.iso_639_1) - langs.indexOf(b.iso_639_1) || ranked.indexOf(a) - ranked.indexOf(b));
+    pool.sort((a, b) => langs.indexOf(a.iso_639_1) - langs.indexOf(b.iso_639_1) || (canShow4k && a.type === b.type ? Number(b.size >= 2160) - Number(a.size >= 2160) : 0) || ranked.indexOf(a) - ranked.indexOf(b));
     pool = pool
       .filter((v) => !no.some((n) => n.videoId === v.key))
-      .map((v) => ({ videoId: v.key, mode: 'sub', lang: v.iso_639_1 || null, seconds: lengthOf(v.key), label: subLabel(v.iso_639_1 ?? 'null'), name: v.name || 'Trailer' }));
+      .map((v) => ({ videoId: v.key, mode: 'sub', lang: v.iso_639_1 || null, seconds: lengthOf(v.key), uhd: canShow4k && v.size >= 2160, label: subLabel(v.iso_639_1 ?? 'null'), name: `${v.name || 'Trailer'}${canShow4k && v.size >= 2160 ? ' (4K)' : ''}` }));
   }
 
   // Start the Shorts check for what is already known while Apple TV and the YouTube search are waited for.
@@ -194,10 +198,10 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
 
   // Apple's trailers go before YouTube's: their subtitles are made by people, often in Norwegian too.
   let appleTimer;
-  const fromApple = await Promise.race([appleJob, new Promise((r) => (appleTimer = setTimeout(() => r(null), left(2500))))]);
+  const fromApple = await Promise.race([appleJob, new Promise((r) => (appleTimer = setTimeout(() => r(null), left(deadline === Infinity ? 15000 : 2500))))]); // nobody waits when there is no deadline
   clearTimeout(appleTimer);
   if (!fromApple) partial = true; // it finishes in the background
-  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no', lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, label: subLabel(t.lang || 'null'), name: `${t.name} (Apple TV)` }));
+  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no', uhd: Boolean(t.uhd) && canShow4k, lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, label: subLabel(t.lang || 'null'), name: `${t.name} (Apple TV${t.uhd && canShow4k ? ' 4K' : ''})` }));
 
   // Plex's trailers have no subtitle track. They go before YouTube's when captions can be made for them,
   // when YouTube cannot be reached, and when nothing else here can have Norwegian text. Without captions
@@ -241,6 +245,13 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   if (down()) partial = true; // YouTube may be back soon, and with it the trailers with text
 
   pool = withoutRepeats([...appleTrailers, ...plexTrailers, ...pool]);
+  // The quick sources come first, but one of the places in the list goes to a 4K trailer when there is one.
+  const surely = (t) => t.texted || ready(t.videoId, config.auto);
+  const playable4k = pool.filter((t) => t.uhd && shortOnes.get(t.videoId) !== true && !noSubs(t.videoId, config.auto)?.none && (isDirect(t.videoId) || !down()));
+  const best = config.first === 'uhd' && config.maxSub > 0 ? playable4k.find(surely) || playable4k[0] : null;
+  if (best) pool = [best, ...pool.filter((t) => t !== best)];
+  const uhdAt = pool.findIndex((t) => t.uhd);
+  if (uhdAt >= config.maxSub && config.maxSub > 1) pool.splice(config.maxSub - 1, 0, ...pool.splice(uhdAt, 1));
 
   // Look for Norwegian dubs on YouTube when neither the channels nor TMDB have a Norwegian trailer.
   const searchWanted =
@@ -291,7 +302,11 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const [sub, subShorts] = split(pool, config.maxSub);
   const last = [...noShorts, ...subShorts];
 
-  const out = [...(config.first === 'sub' ? [...sub, ...nordic] : [...nordic, ...sub]), ...last];
+  // The 4K trailer goes before everything else. Once its text is ready, the Norwegian ones are not needed.
+  const top = sub.filter((t) => t === best);
+  const others = sub.filter((t) => t !== best);
+  const norwegian = top.length && surely(best) && !plexAnyway ? [] : nordic;
+  const out = [...top, ...(config.first === 'sub' ? [...others, ...norwegian] : [...norwegian, ...others]), ...last];
   // The dub search was skipped or is still running: worth asking again soon.
   if (partial) out.partial = true;
   rememberTitle(out.map((t) => t.videoId), type, id, config);
