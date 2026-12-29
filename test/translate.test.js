@@ -48,10 +48,10 @@ test('thinking is turned down with the setting the model accepts, which is then 
     return reply(lines.map((l) => `NO:${l}`));
   });
   assert.deepEqual(await translateTexts(['a'], fetchImpl), ['NO:a']);
-  assert.deepEqual(calls.map((c) => c.body.generationConfig.thinkingConfig), [{ thinkingLevel: 'minimal' }, { thinkingBudget: 0 }]);
+  assert.deepEqual(calls.map((c) => c.body.generationConfig.thinkingConfig), [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, { thinkingBudget: 0 }]);
   await translateTexts(['b'], fetchImpl);
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls[2].body.generationConfig.thinkingConfig, { thinkingBudget: 0 });
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls[3].body.generationConfig.thinkingConfig, { thinkingBudget: 0 });
 });
 
 test('a reply with the wrong number of lines is asked again, then given up on', async () => {
@@ -146,7 +146,7 @@ test('a refused thinking setting is remembered even when the model is overloaded
   // Patient: the main model is asked again after a 503, without the refused setting.
   const run = { patient: true, models: new Set() };
   assert.deepEqual(await translateTexts(['a'], fetchImpl, '', run), ['x']);
-  assert.deepEqual(levels, [{ thinkingLevel: 'minimal' }, { thinkingBudget: 0 }, { thinkingBudget: 0 }]);
+  assert.deepEqual(levels, [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, { thinkingLevel: 'low' }]);
   assert.equal(translatorName(run.models), 'Gemini (gemini-3.6-flash)');
   resetGeminiForTests();
 });
