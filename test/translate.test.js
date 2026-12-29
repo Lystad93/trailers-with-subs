@@ -6,6 +6,7 @@ process.env.LOG_LEVEL = 'error';
 process.env.GEMINI_MODEL = 'gemini-test';
 process.env.GEMINI_RETRY_MS = '10';
 const { translateTexts, translateCues, mergeForTranslation, wrapText, translatorName, TranslateError, resetGeminiForTests } = await import('../src/translate.js');
+const { env } = await import('../src/env.js');
 const { subtitlePlan } = await import('../src/youtube.js');
 
 // A stand-in for Gemini's generateContent endpoint.
@@ -199,4 +200,33 @@ test('with a translator, YouTube translations come last', () => {
   assert.deepEqual(subtitlePlan(info, { translate: false }).map((c) => c.key), ['no-en-US', 'no-de', 'no']);
   assert.deepEqual(subtitlePlan({ ...info, subtitles: { ...info.subtitles, nb: [{}] } }, { translate: true })[0], { key: 'nb', kind: 'manual' });
   assert.deepEqual(subtitlePlan(info, { translate: true, auto: false }), []);
+});
+
+test('while someone waits, a slow model does not hold up the next one', async () => {
+  resetGeminiForTests();
+  const before = env.geminiHedgeMs;
+  env.geminiHedgeMs = 30;
+  let dropped = false;
+  const asked = [];
+  const fetchImpl = (url, opts) => {
+    const model = /models\/([^:]+):/.exec(String(url))[1];
+    asked.push(model);
+    if (model !== 'gemini-test') return Promise.resolve(reply(['x']));
+    return new Promise((_, reject) => opts.signal.addEventListener('abort', () => {
+      dropped = true;
+      reject(opts.signal.reason);
+    }));
+  };
+  const run = { models: new Set() };
+  const started = Date.now();
+  assert.deepEqual(await translateTexts(['a'], fetchImpl, '', run), ['x']);
+  assert.ok(Date.now() - started < 1000);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(dropped, true);
+  assert.deepEqual([...run.models], ['gemini-3.6-flash']);
+  // It was only slower this time, so it is asked first again.
+  await translateTexts(['a'], fetchImpl);
+  assert.equal(asked[2], 'gemini-test');
+  env.geminiHedgeMs = before;
+  resetGeminiForTests();
 });

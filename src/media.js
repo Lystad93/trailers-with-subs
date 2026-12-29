@@ -624,7 +624,7 @@ async function ownCaptions(videoId, info, auto, deps) {
       log.info(`${videoId}: no captions, and nobody speaks`);
       return null;
     }
-    const run = { patient: true, keepTimes: true, models: new Set() };
+    const run = { patient: deps.patient, keepTimes: true, models: new Set() };
     const translated = await (deps.translateCues || translateCues)(cues, undefined, captionContext(info, title), run);
     const srt = cuesToSrt(translated);
     await fsp.mkdir(path.dirname(subCachePath(videoId, true)), { recursive: true });
