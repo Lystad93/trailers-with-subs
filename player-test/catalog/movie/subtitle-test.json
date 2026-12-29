@@ -1,0 +1,10 @@
+{
+  "metas": [
+    {
+      "id": "subtest1",
+      "type": "movie",
+      "name": "Subtitle test",
+      "description": "Play trailers 1, 2 and 3 and note whether Norwegian subtitles show."
+    }
+  ]
+}
