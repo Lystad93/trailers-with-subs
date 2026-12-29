@@ -6,14 +6,14 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { env, log } from './env.js';
+import { titleDataOf } from './trailers.js';
+import { captionsFor, captionsOn } from './captions.js';
 import { getInfo, forgetInfo, pickFormats, subtitlePlan } from './youtube.js';
 import { runYtdlp, startRun, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from './ytdlp.js';
 import { noteShort } from './shorts.js';
 import { loadNoSubs, noteNoSubs, forgetNoSubs, NO_CAPTIONS_MS } from './nosubs.js';
 import { translateCues, translatorName } from './translate.js';
 import { isBlocked, loadBlocked, noteIfBlocked } from './blocked.js';
-import { titleDataOf } from './trailers.js';
-import { captionsFor, captionsOn } from './captions.js';
 import { vttToSrt, parseVtt, cleanCues, cuesToSrt } from './subtitles.js';
 
 // ---------------------------------------------------------------------------------------------
