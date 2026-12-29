@@ -202,7 +202,7 @@ export function parseMaster(text, url) {
   lines.forEach((line, i) => {
     const a = attributes(line);
     if (line.startsWith('#EXT-X-MEDIA:') && a.URI) {
-      const media = { group: a['GROUP-ID'], lang: a.LANGUAGE || '', url: new URL(a.URI, url).href, traits: a.CHARACTERISTICS || '', isDefault: a.DEFAULT === 'YES', forced: a.FORCED === 'YES' };
+      const media = { group: a['GROUP-ID'], lang: a.LANGUAGE || '', name: a.NAME || '', url: new URL(a.URI, url).href, traits: a.CHARACTERISTICS || '', isDefault: a.DEFAULT === 'YES', forced: a.FORCED === 'YES' };
       if (a.TYPE === 'AUDIO') out.audios.push(media);
       if (a.TYPE === 'SUBTITLES') out.subtitles.push(media);
     } else if (line.startsWith('#EXT-X-STREAM-INF:') && lines[i + 1] && !lines[i + 1].startsWith('#')) {
@@ -213,6 +213,9 @@ export function parseMaster(text, url) {
         codecs: a.CODECS || '',
         sdr: !a['VIDEO-RANGE'] || a['VIDEO-RANGE'] === 'SDR',
         rate: Number(a['AVERAGE-BANDWIDTH'] || a.BANDWIDTH) || 0,
+        peak: Number(a.BANDWIDTH) || 0,
+        frameRate: Number(a['FRAME-RATE']) || 0,
+        hdcp: a['HDCP-LEVEL'] || '',
         audio: a.AUDIO,
       });
     }
@@ -326,7 +329,7 @@ export async function pickApple(info, { maxHeight, codec, fetchImpl = fetch }) {
   ].join('\n');
   const [vcodec, acodec] = [/\b(avc|hvc|hev)/, /\bmp4a/].map((re) => video.codecs.split(',').find((c) => re.test(c)));
   // No size is given: Apple states bitrates, and those are only near enough to guess from.
-  return { duration, master, muxed: { format_id: `apple-${video.size}`, height: video.height, vcodec, acodec, language: audio?.lang } };
+  return { duration, master, streams: picked, muxed: { format_id: `apple-${video.size}`, height: video.height, vcodec, acodec, language: audio?.lang } };
 }
 
 /** Arguments for an ffmpeg that writes such a playlist's streams to its output, as they are. */
@@ -346,6 +349,20 @@ export async function fetchAppleSubtitle(info, key, { fetchImpl = fetch } = {}) 
   const parts = [];
   for (const file of files) parts.push(await playlist(file, fetchImpl));
   return parts.join('\n\n');
+}
+
+// Apple's pictures start at 10 seconds on their own clock. The subtitle files say so in this line.
+const CLOCK = 'X-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000';
+
+/** The line that ties subtitle times to the picture, from one of the trailer's own subtitle files. */
+export async function appleClock(info, { fetchImpl = fetch } = {}) {
+  const [key] = Object.keys(info.subtitles);
+  if (!key) return CLOCK;
+  info.clock ??= await fetchAppleSubtitle(info, key, { fetchImpl }).then(
+    (text) => /^X-TIMESTAMP-MAP=[A-Z0-9:.,]+/m.exec(text)?.[0] ?? null,
+    () => null
+  );
+  return info.clock || CLOCK;
 }
 
 export function resetAppleForTests() {

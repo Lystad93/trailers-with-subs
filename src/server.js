@@ -12,6 +12,7 @@ import { isBlocked, isBlockedForViewer } from './blocked.js';
 import { Memo, DiskMemo, loadMemos, saveMemos } from './memo.js';
 import { YT_ID } from './youtube.js';
 import { isApple, prepareApple } from './apple.js';
+import { canStream, handleStream } from './applestream.js';
 import { isPlex, isDirect, canCaption } from './plex.js';
 import { routeStatus, checkRoutes } from './ytdlp.js';
 import { startPrefetch, prefetchStatus } from './prefetch.js';
@@ -82,6 +83,9 @@ const textOf = (videoId, auto) => (hasSubs(videoId, auto) ? 'ready' : noSubs(vid
 // What an answer was based on; when it no longer holds, the answer is made again.
 const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'blocked' : textOf(v, auto)}${isBlockedForViewer(v) ? ' not direct' : ''}`).join();
 
+// Apple's trailers are played from Apple, with a playlist; the rest are made into a file here.
+const endingFor = (videoId, profile, config) => (config.applestream && canStream(videoId, parseProfile(profile)) ? 'm3u8' : 'mkv');
+
 export async function buildStreams(type, id, config, origin, deps = {}) {
   const trailers = await findTrailers(type, id, config, { tmdbKey: env.tmdbKey, searchBudgetMs: env.searchBudgetMs, ...deps });
   const streams = [];
@@ -103,7 +107,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
       continue;
     }
     const profile = makeProfile(t.mode, config);
-    const url = `${origin}/play/${t.videoId}/${profile}/${sign(t.videoId, profile)}.mkv`;
+    const url = `${origin}/play/${t.videoId}/${profile}/${sign(t.videoId, profile)}.${endingFor(t.videoId, profile, config)}`;
     streams.push({
       name: t.mode === 'no' ? `${flag} Trailer` : text === 'ready' ? '🇳🇴 Tekstet' : 'Trailer',
       title,
@@ -131,12 +135,13 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
 }
 
 // Where a link to a blocked video is sent. Relative, so it works behind any address or path.
-async function alternative(videoId, profileStr, profile) {
+// A player that opened a file goes on to a file; one that opened a playlist can take either.
+async function alternative(videoId, profileStr, profile, { playlist = false } = {}) {
   const found = await findAlternative(videoId, profile.mode, { tmdbKey: env.tmdbKey, searchBudgetMs: 12000, deadline: Date.now() + 15000 });
   if (!found) return null;
   const { trailer, config } = found;
   const next = trailer.mode === profile.mode ? profileStr : makeProfile(trailer.mode, config);
-  return `../../${trailer.videoId}/${next}/${sign(trailer.videoId, next)}.mkv`;
+  return `../../${trailer.videoId}/${next}/${sign(trailer.videoId, next)}.${playlist ? endingFor(trailer.videoId, next, config) : 'mkv'}`;
 }
 
 async function route(req, res) {
@@ -156,16 +161,18 @@ async function route(req, res) {
 
   if (parts[0] === 'health') return json(res, 200, { ok: true, version: pkg.version, channels: indexStatus(), prefetch: prefetchStatus(), youtube: routeStatus() });
 
-  // /play/<videoId>/<profile>/<sig>.mkv
+  // /play/<videoId>/<profile>/<sig>.mkv, or .m3u8, .sub.m3u8 and .vtt for one that is played from Apple
   if (parts[0] === 'play' && parts.length === 4) {
     const [, videoId, profileStr, sigFile] = parts;
-    const sig = sigFile.replace(/\.(mkv|mp4)$/, ''); // .mp4 links from before 2.0 may still be cached
+    const [, sig, kind] = /^([\w-]*)\.(mkv|mp4|m3u8|sub\.m3u8|vtt)$/.exec(sigFile) || []; // .mp4 links from before 2.0 may still be cached
     const profile = parseProfile(profileStr);
     if (!(YT_ID.test(videoId) || isDirect(videoId)) || !profile || sig !== sign(videoId, profileStr)) {
       res.writeHead(403, { 'Content-Type': 'text/plain' });
       return res.end('Bad or unsigned trailer link');
     }
-    return handlePlay(req, res, videoId, profileStr, profile, { alternative });
+    if (kind === 'mkv' || kind === 'mp4') return handlePlay(req, res, videoId, profileStr, profile, { alternative });
+    if (!canStream(videoId, profile)) return json(res, 404, { error: 'Not found' });
+    return handleStream(req, res, videoId, profile, { sig, kind, alternative: () => alternative(videoId, profileStr, profile, { playlist: true }) });
   }
 
   // Optional leading config segment: /<config>/manifest.json, /<config>/stream/...
