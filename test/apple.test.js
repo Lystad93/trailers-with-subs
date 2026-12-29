@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import './tmp-cache.js';
 import { findAppleId, findAppleTrailers, trailersOnPage, parseMaster, pickStreams, subtitleIn, getAppleInfo, fetchAppleSubtitle, pickApple, appleSourceArgs, isApple, resetAppleForTests } from '../src/apple.js';
-import { findTrailers, toldApart, withoutAds, withoutRepeats } from '../src/trailers.js';
+import { findTrailers, shortName, withoutAds, withoutRepeats } from '../src/trailers.js';
 import { env } from '../src/env.js';
+import { buildStreams } from '../src/server.js';
 import { buildVideo, initMedia, norwegianSubtitles } from '../src/media.js';
 import { markBlocked } from '../src/blocked.js';
 import { normalizeConfig, parseProfile } from '../src/config.js';
@@ -262,7 +263,11 @@ test('one place goes to a 4K trailer from YouTube when 4K is asked for', async (
   assert.deepEqual(await order({ q: 2160, codec: 'vp9', first: 'no' }), ['plex-iva-1001', 'UHDtrailer1']);
   assert.deepEqual(await order({}), ['plex-iva-1001', 'plex-iva-1002']);
   const same = [{ videoId: 'a', lang: 'en', seconds: 100 }, { videoId: 'b', lang: 'en', seconds: 100, uhd: true }, { videoId: 'c', lang: 'en', seconds: 100, uhd: true }];
-  assert.deepEqual(withoutRepeats(same).map((t) => t.videoId), ['a', 'b']);
+  assert.deepEqual(withoutRepeats(same).map((t) => t.videoId), ['b'], 'the 4K one takes its place');
+  assert.deepEqual(withoutRepeats(same, { trusted: () => false }).map((t) => t.videoId), ['a'], 'not when it may not play');
+  const n = (videoId, name, seconds) => ({ videoId, name, seconds, lang: 'en' });
+  assert.equal(withoutRepeats([n('a', 'Trailer 3', 160), n('b', 'Trailer 3', 164)]).length, 1);
+  assert.equal(withoutRepeats([n('a', 'Trailer', 160), n('b', 'Trailer', 164), n('c', 'Trailer 2', 162)]).length, 3);
 });
 
 test('a trailer that failed is not listed for a while', async () => {
@@ -309,12 +314,27 @@ test('builds an MKV with Apple’s Norwegian subtitles, without a translator', {
   assert.match(srt, /00:00:01,500 --> 00:00:03,000\nSå du liker å si\r?\nting rett ut\?/);
 });
 
-test('ads among the trailers are left out when there are real ones, and equal names get their length', () => {
+test('ads among the trailers are left out when there are real ones', () => {
   const v = (name, type = 'Trailer', iso_639_1 = 'en') => ({ key: name, name, type, iso_639_1, site: 'YouTube' });
   const names = (list) => withoutAds(list).map((x) => x.name);
   const ads = [v('In IMAX One Week Only - Tickets On Sale Now'), v('Vision ASMR', 'Teaser')];
   assert.deepEqual(names([v('Official Trailer 3'), ...ads, v('Official Teaser', 'Teaser'), v('Trailer TV Spot'), v('Bande-annonce', 'Trailer', 'fr'), v('Norsk tale', 'Trailer', 'no')]), ['Official Trailer 3', 'Official Teaser', 'Bande-annonce', 'Norsk tale']);
   assert.equal(names(ads).length, 2, 'better than nothing');
-  const t = (name, seconds) => ({ label: 'x', name, seconds });
-  assert.deepEqual(toldApart([t('Trailer (Plex)', 144), t('Trailer 3 (Plex)', 150), t('Trailer (Plex)', 65), t('Trailer (Plex)', null)]).map((x) => x.name), ['Trailer (Plex) · 2:24', 'Trailer 3 (Plex)', 'Trailer (Plex) · 1:05', 'Trailer (Plex)']);
+});
+
+test('titles say what sets a trailer apart, and the language only when it is not English', async () => {
+  const film = { title: 'Dune: Part Two', originalTitle: 'Dune: Part Two' };
+  const short = (name) => shortName(name, film);
+  assert.deepEqual(['Dune: Part Two', 'Dune: Part Two | Official Trailer 3', 'Official Trailer 3 (4K)', 'Official Trailer', 'Dune: Part Twofold'].map(short), ['Trailer', 'Trailer 3', 'Trailer 3', 'Trailer', 'Dune: Part Twofold']);
+  assert.equal(shortName('Superman (2025)', { title: 'Superman' }), 'Trailer');
+  const web = async (url) => {
+    const body = { '/3/movie/79': { title: 'T', imdb_id: 'tt0000079', original_language: 'en', genres: [], videos: { results: [] } } }[url.pathname];
+    return { ok: Boolean(body), status: body ? 200 : 404, json: async () => body };
+  };
+  const streams = await buildStreams('movie', 'tmdb:79', normalizeConfig({ tmdb: 'k', search: 'off', kino: false, maxSub: 3, q: 2160, codec: 'vp9' }), 'http://a', {
+    fetchImpl: web, regions: async () => true, uploads: async () => [], shorts: async () => new Map(), captions: () => true, down: () => false,
+    apple: async () => [{ videoId: 'apple-titletest0001', name: 'T', text: 'no', uhd: true, lang: 'en', seconds: 183 }, { videoId: 'apple-titletest0002', name: 'Trailer', text: 'no', lang: 'fr', seconds: 59.6 }],
+    plex: async () => [{ videoId: 'plex-iva-7001', name: 'Trailer 3', seconds: 160 }],
+  });
+  assert.deepEqual(streams.map((x) => x.title), ['Trailer · 4K · norsk tekst · 3:03 (Apple TV)', 'Trailer · Fransk · norsk tekst · 1:00 (Apple TV)', 'Trailer 3 · uten tekst · 2:40 (Plex)'], 'no captions are made in this test');
 });

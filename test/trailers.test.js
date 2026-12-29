@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './tmp-cache.js';
-import { findTrailers, isDubCandidate, isSameTrailer, rankVideos } from '../src/trailers.js';
+import { findTrailers, isDubCandidate, isSameTrailer, rankVideos, foreignName } from '../src/trailers.js';
 import { normalizeConfig, encodeConfig, decodeConfig, makeProfile, parseProfile } from '../src/config.js';
 
 process.env.SHORTS_CHECK = '0';
@@ -95,8 +95,8 @@ test('finds Norwegian dub and English trailers for a movie', async () => {
       ['KINOtale001', 'no', '🇳🇴 Norsk tale'],
       ['NOnorsk0001', 'no', '🇳🇴 Norsk tale'],
       ['KINOtekst01', 'no', '🇳🇴 Norsk tekst'],
-      ['ENtrailer01', 'sub', '🇬🇧 Engelsk · norsk tekst'],
-      ['ENtrailer02', 'sub', '🇬🇧 Engelsk · norsk tekst'],
+      ['ENtrailer01', 'sub', undefined],
+      ['ENtrailer02', 'sub', undefined],
     ]
   );
   assert.equal(out[0].name, 'Frost 2 | Offisiell trailer | Norsk tale (Disney Norge)');
@@ -138,7 +138,7 @@ test('Danish, else Swedish, when there is no Norwegian trailer; Shorts only when
     out.map((t) => [t.videoId, t.mode === 'sub' ? 'sub' : t.lang, t.label]),
     [
       ['DKtrailer01', 'da', '🇩🇰 Dansk kinotrailer'],
-      ['ENnormal001', 'sub', '🇬🇧 Engelsk · norsk tekst'],
+      ['ENnormal001', 'sub', undefined],
       ['NOshort0001', 'no', '🇳🇴 Norsk trailer · Short'],
     ]
   );
@@ -185,9 +185,9 @@ test('non-English films get original-language trailers subtitled; Norwegian film
     '/3/movie/1': { title: 'The Worst Person in the World', original_language: 'no', genres: [{ id: 18 }], videos: { results: [vid('NOverdens01', 'no', 'Trailer', 'Verdens verste menneske - trailer')] } },
   });
   const ko = await findTrailers('movie', 'tt6751668', normalizeConfig({ tmdb: 'k3' }), { fetchImpl });
-  assert.deepEqual(ko.map((t) => [t.videoId, t.label]), [
-    ['ENparasite1', '🇬🇧 Engelsk · norsk tekst'],
-    ['KOparasite1', '🌐 Koreansk · norsk tekst'],
+  assert.deepEqual(ko.map((t) => [t.videoId, foreignName(t.lang)]), [
+    ['ENparasite1', null],
+    ['KOparasite1', 'Koreansk'],
   ]);
   const no = await findTrailers('movie', 'tt8115900', normalizeConfig({ tmdb: 'k3' }), { fetchImpl });
   assert.deepEqual(no.map((t) => [t.videoId, t.mode, t.label]), [['NOverdens01', 'no', '🇳🇴 Norsk trailer']]);
