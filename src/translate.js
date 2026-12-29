@@ -58,14 +58,15 @@ export function wrapText(text, width = 42) {
   return best ? best.lines : [clean];
 }
 
-async function postJson(url, body, headers, fetchImpl, timeoutMs = 60000) {
+async function postJson(url, body, headers, fetchImpl, timeoutMs = 60000, signal = null) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   let res;
   try {
     res = await fetchImpl(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json', ...headers },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
   } catch (err) {
     const timedOut = err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message);
@@ -109,14 +110,14 @@ const THINKING = [
 ];
 const thinkingFor = new Map(); // model → index into THINKING
 
-async function geminiRequest(model, body, fetchImpl, timeoutMs) {
+async function geminiRequest(model, body, fetchImpl, timeoutMs, signal) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const headers = { 'x-goog-api-key': env.geminiKey };
   for (let i = thinkingFor.get(model) ?? 0; ; i++) {
     const { config } = THINKING[i];
     const request = config ? { ...body, generationConfig: { ...body.generationConfig, thinkingConfig: config } } : body;
     try {
-      const data = await postJson(url, request, headers, fetchImpl, timeoutMs);
+      const data = await postJson(url, request, headers, fetchImpl, timeoutMs, signal);
       thinkingFor.set(model, i);
       return { data, thinking: THINKING[i].name };
     } catch (err) {
@@ -129,10 +130,10 @@ async function geminiRequest(model, body, fetchImpl, timeoutMs) {
 }
 
 // One model, one batch. A model sometimes returns the wrong number of lines: ask once more.
-async function geminiWith(model, texts, body, fetchImpl, timeoutMs) {
+async function geminiWith(model, texts, body, fetchImpl, timeoutMs, signal) {
   for (let attempt = 1; attempt <= 2; attempt++) {
     const started = Date.now();
-    const { data, thinking } = await geminiRequest(model, body, fetchImpl, timeoutMs);
+    const { data, thinking } = await geminiRequest(model, body, fetchImpl, timeoutMs, signal);
     const candidate = data?.candidates?.[0];
     const text = (candidate?.content?.parts || []).map((p) => p.text || '').join('');
     let parsed = null;
@@ -169,6 +170,47 @@ function geminiModels() {
   return awake.length ? awake : models.sort((x, y) => resting.get(x) - resting.get(y));
 }
 
+// Slow or unknown models are left alone for hours, overloaded ones for a few minutes.
+function rest(model, err) {
+  resting.set(model, Date.now() + (err.timedOut || err.status === 404 ? 6 * 60 * 60 * 1000 : 3 * 60 * 1000));
+}
+
+// Someone is waiting: ask the best model, the next one too when no answer has come within
+// geminiHedgeMs or it failed, and so on. The first good answer is used and the others are dropped.
+function firstAnswer(models, ask, failed) {
+  return new Promise((resolve, reject) => {
+    const dropped = new AbortController();
+    let next = 0;
+    let running = 0;
+    let over = false;
+    let timer;
+    const end = (settle, value) => {
+      over = true;
+      clearTimeout(timer);
+      settle(value);
+      dropped.abort();
+    };
+    const start = () => {
+      clearTimeout(timer);
+      const model = models[next++];
+      running++;
+      ask(model, dropped.signal).then(
+        (lines) => !over && end(resolve, { model, lines }),
+        (err) => {
+          running--;
+          if (over) return;
+          if (!moveOn(err) && !err.badReply) return end(reject, err);
+          failed(model, err);
+          if (next < models.length) start();
+          else if (!running) end(reject, err);
+        }
+      );
+      if (next < models.length) timer = setTimeout(start, env.geminiHedgeMs);
+    };
+    start();
+  });
+}
+
 const moveOn = (err) => err.timedOut || err.status === 404 || err.status === 429 || err.status >= 500;
 
 async function gemini(texts, fetchImpl, context, { patient = false, models: used } = {}) {
@@ -184,11 +226,31 @@ async function gemini(texts, fetchImpl, context, { patient = false, models: used
   };
   let lastError;
   const confused = new Set(); // models that cannot get these lines right; another one may
-  let patience = patient ? 1 : 0;
+  let patience = 1;
   // Two rounds: "overloaded" is often over a few seconds later.
   for (let round = 1; round <= 2; round++) {
     const models = geminiModels().filter((m) => !confused.has(m));
     if (!models.length) break;
+    if (!patient) {
+      try {
+        const { model, lines } = await firstAnswer(
+          models,
+          (m, signal) => geminiWith(m, texts, body, fetchImpl, env.geminiTimeoutMs, signal),
+          (m, err) => {
+            if (err.badReply) confused.add(m);
+            else rest(m, err);
+            log.warn(`Gemini (${m}): ${err.message}`);
+          }
+        );
+        used?.add(model);
+        return lines;
+      } catch (err) {
+        if (!moveOn(err) && !err.badReply) throw err;
+        lastError = err;
+      }
+      if (round === 1) await new Promise((r) => setTimeout(r, env.geminiRetryMs));
+      continue;
+    }
     for (let i = 0; i < models.length; i++) {
       const model = models[i];
       try {
@@ -205,10 +267,8 @@ async function gemini(texts, fetchImpl, context, { patient = false, models: used
           continue;
         }
         lastError = err;
-        // Slow or unknown models are left alone for hours, overloaded ones for a few minutes.
-        const rest = err.timedOut || err.status === 404 ? 6 * 60 * 60 * 1000 : 3 * 60 * 1000;
         if (err.badReply) confused.add(model);
-        else resting.set(model, Date.now() + rest);
+        else rest(model, err);
         const next = models[i + 1] || (round === 1 ? 'one more round' : null);
         log.warn(`Gemini (${model}): ${err.message}${next ? `; trying ${next}` : ''}`);
       }

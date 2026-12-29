@@ -235,6 +235,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `GEMINI_API_KEY` | – | Translate subtitles with Google Gemini (key from aistudio.google.com; the same key AIOMetadata uses works). Strongly recommended on a VPS: YouTube rate limits its own translations for servers |
 | `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model for translation |
 | `GEMINI_FALLBACK_MODEL` / `GEMINI_TIMEOUT_MS` | `gemini-3.6-flash,gemini-flash-lite-latest,gemini-3.5-flash-lite` / `20000` | Models asked next, in order, when one has not answered in time or is overloaded (HTTP 429/503). A slow or unknown model is skipped for 6 hours, an overloaded one for 3 minutes. When subtitles are fetched ahead of time, an overloaded main model is asked once more before the next one |
+| `GEMINI_HEDGE_MS` | `1500` | While someone waits for a trailer, the next model is asked too when none has answered after this long, and the first good answer is used. Costs a few more requests when Gemini is slow. Not used when subtitles are fetched ahead of time |
 | `SHORTS_CHECK` | `1` | `0` = do not ask YouTube which videos are Shorts |
 | `LIBRETRANSLATE_URL` / `LIBRETRANSLATE_API_KEY` | – | Or translate with a LibreTranslate server, e.g. `http://libretranslate:5000` |
 | `YTDLP_COOKIES` | – | Path to a cookies.txt, if YouTube asks you to sign in |
