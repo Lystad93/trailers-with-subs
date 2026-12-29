@@ -13,14 +13,20 @@ const VIDEO = `${CDN}/VideoPreview211/v4/14/b1/02/14b102e9-3196-37f2-c07b-bb22cd
 const AUDIO = `${CDN}/VideoPreview211/v4/b6/fb/a9/b6fba946-dc19-8f06-24ce-e6611b2c27ad/P1555089217_A1848252368_audio_en_gr160_mp4a-40-2.m3u8`;
 const NORWEGIAN = `${CDN}/VideoPreview221/v4/d9/8f/d4/d98fd428-4334-5767-2c2a-57abc4e14ffc/P1555089217_A1848252368_no_subtitles_V1.m3u8`;
 
-const master = (subtitles) => [
+const HD = { url: VIDEO, info: 'BANDWIDTH=16213975,AVERAGE-BANDWIDTH=9983084,CODECS="avc1.640028,mp4a.40.2",RESOLUTION=1918x802,FRAME-RATE=23.976,VIDEO-RANGE=SDR' };
+const UHD = {
+  url: `${CDN}/VideoPreview221/v4/83/8d/0d/838d0d8f-0e2e-87c7-8750-51e8c660ae35/P1555089217_A1848252368_video_gr598_sdr_3840x1606_-.m3u8`,
+  info: 'BANDWIDTH=29952042,AVERAGE-BANDWIDTH=20323118,CODECS="hvc1.2.20000000.H150.B0,mp4a.40.2",RESOLUTION=3840x1606,FRAME-RATE=23.976,VIDEO-RANGE=SDR,HDCP-LEVEL=TYPE-1',
+};
+
+const master = (subtitles, video = HD) => [
   '#EXTM3U',
   '#EXT-X-VERSION:7',
   '#EXT-X-INDEPENDENT-SEGMENTS',
   `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="en",NAME="English",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="2",URI="${AUDIO}"`,
   ...(subtitles ? [`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",LANGUAGE="no",NAME="Norsk",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="${subtitles}"`] : []),
-  `#EXT-X-STREAM-INF:BANDWIDTH=16213975,AVERAGE-BANDWIDTH=9983084,CODECS="avc1.640028,mp4a.40.2",RESOLUTION=1918x802,FRAME-RATE=23.976,VIDEO-RANGE=SDR,CLOSED-CAPTIONS=NONE,AUDIO="a"${subtitles ? ',SUBTITLES="s"' : ''}`,
-  VIDEO,
+  `#EXT-X-STREAM-INF:${video.info},CLOSED-CAPTIONS=NONE,AUDIO="a"${subtitles ? ',SUBTITLES="s"' : ''}`,
+  video.url,
   '',
 ].join('\n');
 
@@ -43,13 +49,14 @@ const meta = {
     { title: '2: Apple stream as it is', url: APPLE },
     { title: '3: Apple stream, Norwegian preselected', url: `${BASE}/norwegian.m3u8` },
     { title: '4: Apple video with our own subtitles', url: `${BASE}/own.m3u8` },
+    { title: '5: Apple 4K with our own subtitles', url: `${BASE}/own-4k.m3u8` },
   ],
 };
 const manifest = {
   id: 'no.lystad93.subtitle-test',
   version: '1.0.0',
   name: 'Subtitle test',
-  description: 'One made-up title whose trailers carry subtitles in four ways. Remove it after the test.',
+  description: 'One made-up title whose trailers carry subtitles in five ways. Remove it after the test.',
   types: ['movie'],
   idPrefixes: ['subtest'],
   resources: ['catalog', { name: 'meta', types: ['movie'], idPrefixes: ['subtest'] }],
@@ -71,3 +78,4 @@ write('separate.vtt', `WEBVTT\n\n${cues('SEPARAT TEKSTFIL')}`);
 write('own.vtt', `WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n${cues('VÅR EGEN TEKST')}`);
 write('own-subtitles.m3u8', ['#EXTM3U', '#EXT-X-TARGETDURATION:156', '#EXT-X-VERSION:4', '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXTINF:156.156,', `${BASE}/own.vtt`, '#EXT-X-ENDLIST', ''].join('\n'));
 write('own.m3u8', master(`${BASE}/own-subtitles.m3u8`));
+write('own-4k.m3u8', master(`${BASE}/own-subtitles.m3u8`, UHD));

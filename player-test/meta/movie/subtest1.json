@@ -27,6 +27,10 @@
       {
         "title": "4: Apple video with our own subtitles",
         "url": "https://raw.githubusercontent.com/Lystad93/trailers-with-subs/refs/heads/claude/project-thread-1kppus/player-test/own.m3u8"
+      },
+      {
+        "title": "5: Apple 4K with our own subtitles",
+        "url": "https://raw.githubusercontent.com/Lystad93/trailers-with-subs/refs/heads/claude/project-thread-1kppus/player-test/own-4k.m3u8"
       }
     ]
   }

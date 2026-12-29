@@ -2,7 +2,7 @@
   "id": "no.lystad93.subtitle-test",
   "version": "1.0.0",
   "name": "Subtitle test",
-  "description": "One made-up title whose trailers carry subtitles in four ways. Remove it after the test.",
+  "description": "One made-up title whose trailers carry subtitles in five ways. Remove it after the test.",
   "types": [
     "movie"
   ],

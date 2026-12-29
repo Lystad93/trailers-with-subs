@@ -1,0 +1,7 @@
+#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-INDEPENDENT-SEGMENTS
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="en",NAME="English",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="2",URI="https://vod-ap-aoc.tv.apple.com/itunes-assets/VideoPreview211/v4/b6/fb/a9/b6fba946-dc19-8f06-24ce-e6611b2c27ad/P1555089217_A1848252368_audio_en_gr160_mp4a-40-2.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",LANGUAGE="no",NAME="Norsk",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="https://raw.githubusercontent.com/Lystad93/trailers-with-subs/refs/heads/claude/project-thread-1kppus/player-test/own-subtitles.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=29952042,AVERAGE-BANDWIDTH=20323118,CODECS="hvc1.2.20000000.H150.B0,mp4a.40.2",RESOLUTION=3840x1606,FRAME-RATE=23.976,VIDEO-RANGE=SDR,HDCP-LEVEL=TYPE-1,CLOSED-CAPTIONS=NONE,AUDIO="a",SUBTITLES="s"
+https://vod-ap-aoc.tv.apple.com/itunes-assets/VideoPreview221/v4/83/8d/0d/838d0d8f-0e2e-87c7-8750-51e8c660ae35/P1555089217_A1848252368_video_gr598_sdr_3840x1606_-.m3u8
