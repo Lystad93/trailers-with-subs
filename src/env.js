@@ -110,8 +110,8 @@ export const env = {
   // Asked instead when the main model is too slow or overloaded. Empty turns the fallback off.
   geminiFallbackModel: (process.env.GEMINI_FALLBACK_MODEL ?? 'gemini-3.6-flash,gemini-flash-lite-latest,gemini-3.5-flash-lite').trim(),
   geminiRetryMs: num(process.env.GEMINI_RETRY_MS, 4000),
-  // Asked first while someone waits for a trailer. Not when GEMINI_MODEL is set: that is the user's own choice.
-  geminiFastModel: (process.env.GEMINI_FAST_MODEL ?? ((process.env.GEMINI_MODEL || '').trim() ? '' : 'gemini-flash-lite-latest')).trim(),
+  // Asked first, all at once, while someone waits for a trailer. Not when GEMINI_MODEL is set: that is the user's own choice.
+  geminiFastModel: (process.env.GEMINI_FAST_MODEL ?? ((process.env.GEMINI_MODEL || '').trim() ? '' : 'gemini-flash-lite-latest,gemini-3.5-flash-lite')).trim(),
   // While someone waits for a trailer: how long before the next model is asked as well.
   geminiHedgeMs: num(process.env.GEMINI_HEDGE_MS, 1500),
   geminiTimeoutMs: num(process.env.GEMINI_TIMEOUT_MS, 20000),
