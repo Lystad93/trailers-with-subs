@@ -143,6 +143,12 @@ function pageData(html) {
   return m ? JSON.parse(m[1]) : null;
 }
 
+// The title's picture, https only.
+function pictureOf(html) {
+  const tag = /<meta\b[^>]*\bproperty="og:image"[^>]*>/i.exec(html || '')?.[0] || '';
+  return /\bcontent="(https:\/\/[^"\s]+)"/i.exec(tag)?.[1].replaceAll('&amp;', '&') || null;
+}
+
 function* playables(node) {
   if (!node || typeof node !== 'object') return;
   if (node.assets?.hlsUrl && TITLE_ID.test(node.canonicalId || '')) {
@@ -243,7 +249,9 @@ export function pickStreams(master, { maxHeight = 1080, codec = 'h264' } = {}) {
 
 async function usableTrailers({ kind, id }, { max, translate, fetchImpl }) {
   const out = [];
-  for (const t of trailersOnPage(await page(`${country()}/${kind}/${id}`, fetchImpl)).slice(0, max + 1)) {
+  const html = await page(`${country()}/${kind}/${id}`, fetchImpl);
+  const thumbnail = pictureOf(html);
+  for (const t of trailersOnPage(html).slice(0, max + 1)) {
     if (out.length >= max) break;
     let master;
     try {
@@ -257,20 +265,20 @@ async function usableTrailers({ kind, id }, { max, translate, fetchImpl }) {
     const streams = pickStreams(master);
     if (!streams || !(text === 'no' || (text === 'en' && translate))) continue;
     clips.set(t.videoId, { url: t.url, title: t.title }, 30 * DAY);
-    out.push({ videoId: t.videoId, name: t.title, text, lang: base(streams.audio?.lang) || null });
+    out.push({ videoId: t.videoId, name: t.title, text, lang: base(streams.audio?.lang) || null, seconds: t.duration, thumbnail });
   }
   return out;
 }
 
 /**
- * The title's Apple TV trailers that can have Norwegian text: [{ videoId, name, text, lang }].
+ * The title's Apple TV trailers that can have Norwegian text: [{ videoId, name, text, lang, seconds, thumbnail }].
  * text: 'no' = Apple has Norwegian subtitles; 'en' = only English ones, listed when `translate` is set.
  */
-export async function findAppleTrailers(title, { max = 2, translate = false, fetchImpl = fetch } = {}) {
+export async function findAppleTrailers(title, { max = 2, translate = false, days = 1, fetchImpl = fetch } = {}) {
   const target = await findAppleId(title, fetchImpl);
   if (!target) return [];
   const key = `${env.viewerCountry}:${target.id}:${max}:${translate ? 'en' : 'no'}`;
-  const found = await lists.wrap(key, (v) => (v.length ? 1 : 3) * DAY, () => usableTrailers(target, { max, translate, fetchImpl }));
+  const found = await lists.wrap(key, (v) => (v.length ? days : Math.max(3, days)) * DAY, () => usableTrailers(target, { max, translate, fetchImpl }));
   return found.filter((t) => !isBlocked(t.videoId));
 }
 

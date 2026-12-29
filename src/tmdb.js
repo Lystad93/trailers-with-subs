@@ -118,8 +118,18 @@ export async function resolveTmdb(type, id, key, fetchImpl) {
 
 const VIDEO_LANGS = 'no,nb,nn,en,null';
 
-// New trailers come for titles that are new or not out yet; the others hardly change.
-export const titleTtl = (data) => (!data?.date || Date.now() - Date.parse(data.date) < 180 * DAY ? 3 : 12) * 60 * 60 * 1000;
+/**
+ * How likely a title is to get new trailers: 'new' (out within half a year, not out yet, or a series with
+ * episodes lately or on the way), 'old' (a film from over two years ago, or a series that has ended) or 'released'.
+ */
+export function titleStage(data, now = Date.now()) {
+  const age = (now - Date.parse(data?.lastAired || data?.date)) / DAY;
+  if (!Number.isFinite(age) || age < 180 || data.moreToCome) return 'new';
+  return (data.tmdbType === 'tv' ? data.ended : age > 730) ? 'old' : 'released';
+}
+
+const TITLE_HOURS = { new: 3, released: 24, old: 7 * 24 };
+export const titleTtl = (data) => TITLE_HOURS[titleStage(data)] * 60 * 60 * 1000;
 
 export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
   return memo.wrap(`title:${tmdbType}:${tmdbId}`, titleTtl, async () => {
@@ -155,6 +165,9 @@ export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
       swedishTitle: titleIn('sv'),
       year: date.slice(0, 4),
       date,
+      lastAired: details.last_air_date || null,
+      moreToCome: Boolean(details.next_episode_to_air),
+      ended: ['Ended', 'Canceled'].includes(details.status),
       imdbId: details.external_ids?.imdb_id || null,
       originalLanguage: orig || null,
       genres: (details.genres || []).map((g) => g.id),

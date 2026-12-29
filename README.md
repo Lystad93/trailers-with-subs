@@ -95,11 +95,35 @@ docker exec -u node trailers-with-subs node src/selftest.js tt11280740
 Turn it off with `APPLE_TRAILERS=0`. The way to the trailers was learned from
 [trailers-ng](https://github.com/skoruppa/trailers-ng) and [TrailerDock](https://github.com/mclgoerg/trailerdock) (both MIT).
 
+## Plex
+
+Plex's public catalogue has trailers as 1080p MP4 files, for nearly every well-known title (12 of 12 checked in
+December 2026). The addon matches the title on its IMDb id and asks with an anonymous token: no account, cookies or proxy.
+These files have no subtitles, so a Plex trailer is played **without Norwegian text** and is marked "uten tekst".
+It is therefore only used when nothing better can be had:
+
+- the title has no trailer on YouTube, only Shorts, or only trailers known to have no captions
+- every route to YouTube is blocked or down
+
+It is not listed when there is a Norwegian, Danish or Swedish trailer: AIOStreams and Nuvio put the addon's own links
+before YouTube's, so the one without text would play first. While YouTube
+is down, a YouTube link that is already in the player is sent on to the title's Apple TV or Plex trailer
+instead of failing.
+
+Teasers are only used when there is no full trailer; spots under 45 seconds and "looks" are left out.
+Test it on your server with `docker exec -u node trailers-with-subs node src/selftest.js tt15398776 plex`, which
+should end with "built WITHOUT subtitles". Turn it off with `PLEX_TRAILERS=0`. The way to the trailers was learned from
+[trailers-ng](https://github.com/skoruppa/trailers-ng) (MIT).
+
 ## The order, and YouTube Shorts
 
 1. Norwegian trailers; if there are none, Danish; if there are none, Swedish
-2. English (or original-language) trailers with Norwegian subtitles: Apple TV's first, then YouTube's
+2. English (or original-language) trailers with Norwegian subtitles: Apple TV's first, then Plex's in the cases above, then YouTube's
 3. Shorts, only for a group that has nothing else
+
+The same trailer from two sources is listed once, from the first of them: two with the same language and
+the same length to the second. YouTube's lengths are only known with a `YOUTUBE_API_KEY`.
+Each trailer also has a description and a picture, for apps that show them.
 
 TMDB lists YouTube Shorts (upright phone videos) among a film's trailers. On a TV they are a narrow
 strip and they seldom have captions, so a Short is only listed when its group has no ordinary
@@ -186,6 +210,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `YOUTUBE_API_KEY` | – | Free Google Cloud key with *YouTube Data API v3* enabled. Lets the addon see which countries a trailer can be watched in before it is offered; one request covers all of a title's trailers |
 | `VIEWER_COUNTRY` / `SERVER_COUNTRY` | `NO` / same as the viewer's | For the check above: direct YouTube links must work in the first, trailers the addon downloads in the second (two-letter codes). The server's country is where its main route to YouTube comes out: `curl -s https://www.cloudflare.com/cdn-cgi/trace` shows it as `loc=` |
 | `APPLE_TRAILERS` | `1` | `0` = do not look for trailers on [Apple TV](#apple-tv) |
+| `PLEX_TRAILERS` | `1` | `0` = do not use trailers from [Plex](#plex) |
 | `CACHE_DIR` | `/data/cache` | Finished trailers |
 | `CACHE_MAX_GB` | `10` | Least recently watched files are removed first |
 | `MAX_JOBS` | `2` | Trailers prepared at the same time |
@@ -288,6 +313,15 @@ time. The addon gives its links an `expire=` time, so AIOMetadata asks again:
   answered with 503 instead.
 - after 10 minutes while a trailer says *norsk tekst hvis mulig* (`OPEN_RECHECK_SECONDS`)
 - after 6 hours otherwise (`FINAL_RECHECK_SECONDS`)
+
+How often the addon itself looks a title up again depends on how likely new trailers are. Until the new answer is
+there, the last one is given at once:
+
+| Title | Answer made again | TMDB asked again | Apple TV and Plex asked again |
+|---|---|---|---|
+| Out within the last 6 months or not out yet; a series with recent or coming episodes | 1 hour | 3 hours | 1 day |
+| Older than that | 6 hours | 1 day | 7 days |
+| A film over 2 years old; a series that has ended | 1 day | 7 days | 30 days |
 
 Direct YouTube links and empty lists cannot carry a time. The best setup is to let AIOMetadata ask often and
 the addon decide. Set this in **AIOMetadata's** environment, or in its dashboard under Cache (60 is the

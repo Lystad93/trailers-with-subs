@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.LOG_LEVEL = 'error';
-const { createLimiter, tmdbGet, TmdbError } = await import('../src/tmdb.js');
+const { createLimiter, titleStage, tmdbGet, TmdbError } = await import('../src/tmdb.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const response = (status, body = {}, headers = {}) => ({
@@ -62,4 +62,18 @@ test('gives up after repeated failures, and does not retry a bad key', async () 
   };
   await assert.rejects(tmdbGet('/x', {}, 'key', unauthorized, limiter), /401/);
   assert.equal(calls, 1);
+});
+
+test('a title’s age decides how often its trailers are looked up', () => {
+  const now = Date.parse('2026-12-29');
+  const stage = (data) => titleStage(data, now);
+  assert.equal(stage({ tmdbType: 'movie', date: '2026-11-01' }), 'new');
+  assert.equal(stage({ tmdbType: 'movie', date: '2027-07-01' }), 'new');
+  assert.equal(stage({ tmdbType: 'movie', date: '' }), 'new', 'no date yet');
+  assert.equal(stage({ tmdbType: 'movie', date: '2025-12-01' }), 'released');
+  assert.equal(stage({ tmdbType: 'movie', date: '2010-07-16' }), 'old');
+  assert.equal(stage({ tmdbType: 'tv', date: '2015-01-01', lastAired: '2024-01-01', ended: false }), 'released');
+  assert.equal(stage({ tmdbType: 'tv', date: '2015-01-01', lastAired: '2024-01-01', moreToCome: true }), 'new');
+  assert.equal(stage({ tmdbType: 'tv', date: '2015-01-01', lastAired: '2026-12-01', ended: true }), 'new', 'the last episode was this month');
+  assert.equal(stage({ tmdbType: 'tv', date: '2008-01-20', lastAired: '2013-09-29', ended: true }), 'old');
 });

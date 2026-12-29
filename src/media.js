@@ -6,12 +6,13 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { env, log } from './env.js';
 import { getInfo, forgetInfo, pickFormats, subtitlePlan } from './youtube.js';
-import { runYtdlp, startRun, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from './ytdlp.js';
+import { runYtdlp, startRun, youtubeDown, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from './ytdlp.js';
 import { noteShort } from './shorts.js';
 import { loadNoSubs, noteNoSubs, forgetNoSubs, NO_CAPTIONS_MS } from './nosubs.js';
 import { translateCues, translatorName } from './translate.js';
 import { isBlocked, loadBlocked, markBlocked, noteIfBlocked } from './blocked.js';
 import { isApple, getAppleInfo, forgetAppleInfo, pickApple, appleSourceArgs, fetchAppleSubtitle } from './apple.js';
+import { isPlex, isDirect, getPlexInfo, plexSourceArgs } from './plex.js';
 import { vttToSrt, parseVtt, cleanCues, cuesToSrt } from './subtitles.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -186,10 +187,10 @@ export function startJob(videoId, profileStr, profile, deps = {}) {
       log.info(`ready: ${key}${retrySubs ? ' (without subtitles for now; rebuilt on a later play)' : ''}`);
       return finalPath(key);
     } catch (err) {
-      if (isApple(videoId)) {
+      if (isDirect(videoId)) {
         // The title's next trailer, usually YouTube's, is played instead (see handlePlay).
         forgetAppleInfo(videoId);
-        await markBlocked(videoId, `the Apple TV trailer failed (${err.message.slice(0, 200)})`, { ms: 60 * 60 * 1000 });
+        await markBlocked(videoId, `the ${isPlex(videoId) ? 'Plex' : 'Apple TV'} trailer failed (${err.message.slice(0, 200)})`, { ms: 60 * 60 * 1000 });
       } else {
         await noteIfBlocked(videoId, err);
       }
@@ -284,6 +285,7 @@ function defaultOpenSource(infoPath, formatId, info) {
   if (info.apple) {
     return spawn(env.ffmpeg, appleSourceArgs(path.join(path.dirname(infoPath), 'apple.m3u8')), { stdio: ['ignore', 'pipe', 'pipe'] });
   }
+  if (info.plex) return spawn(env.ffmpeg, plexSourceArgs(info.plex), { stdio: ['ignore', 'pipe', 'pipe'] });
   const run = startRun(info.route);
   const child = spawn(env.ytdlp, [...run.args, '--no-warnings', '--quiet', '--load-info-json', infoPath, '-f', formatId, '-o', '-'], {
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -314,7 +316,7 @@ const ISO3 = { en: 'eng', no: 'nor', nb: 'nor', nn: 'nno', sv: 'swe', da: 'dan',
 const iso3 = (lang) => ISO3[String(lang || '').toLowerCase().split(/[-_]/)[0]] || null;
 
 export async function buildVideo(videoId, profile, workDir, deps = {}) {
-  const loadInfo = deps.getInfo || (isApple(videoId) ? getAppleInfo : getInfo);
+  const loadInfo = deps.getInfo || (isApple(videoId) ? getAppleInfo : isPlex(videoId) ? getPlexInfo : getInfo);
   const openSource = deps.openSource || defaultOpenSource;
   const t0 = Date.now();
 
@@ -346,7 +348,7 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
   // the start. A few megabytes of head start per stream also get the picture going sooner.
   const feeds = procs.map((p) => p.stdout.pipe(new PassThrough({ highWaterMark: 8 * 1024 * 1024 })));
   // Watched from the start: a short download can be over before ffmpeg is even running.
-  const sourceExits = procs.map((p, i) => waitExit(p, `${info.apple ? 'ffmpeg' : 'yt-dlp'}(${sources[i].format_id})`));
+  const sourceExits = procs.map((p, i) => waitExit(p, `${info.apple || info.plex ? 'ffmpeg' : 'yt-dlp'}(${sources[i].format_id})`));
   for (const exit of sourceExits) exit.catch(() => {});
   const killSources = () => {
     for (const p of procs) if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL');
@@ -726,7 +728,8 @@ export async function handlePlay(req, res, videoId, profileStr, profile, deps = 
 
   // Sends the player to another trailer of the same title, when there is one.
   const elsewhere = async () => {
-    if (!isBlocked(videoId) || fs.existsSync(file)) return false;
+    const unreachable = isBlocked(videoId) || (!isDirect(videoId) && (deps.youtubeDown || youtubeDown)());
+    if (!unreachable || fs.existsSync(file)) return false;
     const location = await deps.alternative?.(videoId, profileStr, profile).catch(() => null);
     if (!location || res.headersSent) return false;
     log.info(`${videoId}: cannot be watched from this server; playing another trailer of the title instead`);
