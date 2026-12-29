@@ -4,6 +4,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { env, log } from './env.js';
+import { captionsOn } from './captions.js';
 
 const HOUR = 60 * 60 * 1000;
 export const NO_CAPTIONS_MS = 72 * HOUR; // a new trailer may get captions later
@@ -36,7 +37,7 @@ function save() {
 
 /** none: YouTube has no captions for the video, as opposed to captions that could not be used. */
 export function noteNoSubs(videoId, auto, none) {
-  known.set(keyOf(videoId, auto), { until: Date.now() + (none ? NO_CAPTIONS_MS : FAILED_MS), none });
+  known.set(keyOf(videoId, auto), { until: Date.now() + (none ? NO_CAPTIONS_MS : FAILED_MS), none, listened: captionsOn() });
   return save();
 }
 
@@ -44,8 +45,9 @@ export function forgetNoSubs(videoId, auto) {
   return known.delete(keyOf(videoId, auto)) ? save() : writing;
 }
 
-/** What is known: { until, none }, or null. */
+/** What is known: { until, none }, or null. No captions on YouTube is no answer once we can make our own. */
 export function noSubs(videoId, auto) {
   const hit = known.get(keyOf(videoId, auto));
-  return hit && hit.until > Date.now() ? hit : null;
+  if (!hit || hit.until <= Date.now() || (hit.none && !hit.listened && captionsOn())) return null;
+  return hit;
 }

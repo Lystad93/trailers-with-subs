@@ -247,8 +247,9 @@ export async function translateTexts(texts, fetchImpl = fetch, context = '', run
 }
 
 // Cues in any language → Norwegian cues, ready for cuesToSrt.
+// run.keepTimes: the cues are whole sentences already and their times are to stay as they are.
 export async function translateCues(cues, fetchImpl = fetch, context = '', run = {}) {
-  const merged = mergeForTranslation(cues);
+  const merged = run.keepTimes ? cues.map((c) => ({ start: c.start, end: c.end, text: c.lines.join(' ') })) : mergeForTranslation(cues);
   if (!merged.length) return [];
   const translated = await translateTexts(merged.map((c) => c.text), fetchImpl, context, run);
   return merged.map((c, i) => ({ start: c.start, end: c.end, lines: wrapText(translated[i] || c.text) }));

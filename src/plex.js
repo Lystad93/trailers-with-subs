@@ -22,11 +22,8 @@ export const isPlex = (videoId) => /^plex-iva-\d{4,12}$/.test(videoId);
 /** A trailer that does not come from YouTube. */
 export const isDirect = (videoId) => isApple(videoId) || isPlex(videoId);
 
-/**
- * Can a trailer without a subtitle track get Norwegian text? Not until captions are made on this
- * server (pull request 4): then this is its captionsOn().
- */
-export const canCaption = () => false;
+/** Can a trailer without a subtitle track get Norwegian text? */
+export { captionsOn as canCaption } from './captions.js';
 
 const HEADERS = { accept: 'application/json', 'x-plex-client-identifier': randomUUID(), 'x-plex-product': 'Plex Web', 'x-plex-version': '4.141.1' };
 const PAUSE_MS = 10 * 60 * 1000;

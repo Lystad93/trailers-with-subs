@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { env, log } from './env.js';
+import { titleDataOf } from './trailers.js';
+import { captionsFor, captionsOn } from './captions.js';
 import { getInfo, forgetInfo, pickFormats, subtitlePlan } from './youtube.js';
 import { runYtdlp, startRun, youtubeDown, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from './ytdlp.js';
 import { noteShort } from './shorts.js';
@@ -536,7 +539,7 @@ async function loadNorwegianSubtitles(videoId, info, auto, deps) {
     const manual = Object.keys(info?.subtitles || {}).filter((k) => k !== 'live_chat');
     const captions = Object.keys(info?.automatic_captions || {});
     log.info(`${videoId}: no usable subtitle tracks (subtitles: ${manual.join(', ') || 'none'}; auto captions: ${captions.length ? captions.slice(0, 8).join(', ') + (captions.length > 8 ? ', …' : '') : 'none'})`);
-    return { srt: null, transient: false, none: true };
+    return (await ownCaptions(videoId, info, auto, deps)) || { srt: null, transient: false, none: true };
   }
 
   // Its own folder: the build's folder may be gone before a slow subtitle arrives.
@@ -577,7 +580,61 @@ async function loadNorwegianSubtitles(videoId, info, auto, deps) {
         }
       }
     }
-    return { srt: null, transient };
+    return (!transient && (await ownCaptions(videoId, info, auto, deps))) || { srt: null, transient };
+  } finally {
+    fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// What the translator is told about a trailer whose lines were recognized from the sound.
+export function captionContext(info, title) {
+  const cast = (title?.cast || []).map((c) => (c.role ? `${c.name} as ${c.role}` : c.name)).join(', ');
+  return [
+    title ? `${title.title}${title.year ? ` (${title.year})` : ''}` : info.title || '',
+    title?.plot && `Plot: ${title.plot}`,
+    cast && `Cast: ${cast}`,
+    'The lines were made by speech recognition from the trailer. A word, above all a name, may be misheard: where the title, plot, cast or the other lines make clear what was said, translate that.',
+  ].filter(Boolean).join('\n');
+}
+
+// For a video without any captions: recognize the speech on this server and translate it. Null when
+// that is off or not possible, and when nobody speaks.
+async function ownCaptions(videoId, info, auto, deps) {
+  if (!auto || !(deps.captions || captionsOn())) return null;
+  const picked = pickFormats(info);
+  const format = picked?.audio || picked?.muxed;
+  if (!format) return null;
+  const title = await (deps.titleData || titleDataOf)(videoId, { tmdbKey: env.tmdbKey }).catch(() => null);
+  // The recognizers know English only, and write nonsense for anything else.
+  const language = format.language || info.language || title?.originalLanguage || 'en';
+  if (!/^en/i.test(language)) {
+    log.info(`${videoId}: no captions, and its language is "${language}", which is not recognized here`);
+    return null;
+  }
+  // Its own folder and download: the build this belongs to may be over long before this is.
+  const dir = await fsp.mkdtemp(path.join(workRoot, 'speech-'));
+  try {
+    const infoPath = path.join(dir, 'info.json');
+    await fsp.writeFile(infoPath, JSON.stringify(info));
+    const source = path.join(dir, 'audio');
+    const child = (deps.openSource || defaultOpenSource)(infoPath, format.format_id, info);
+    await Promise.all([waitExit(child, `yt-dlp(${format.format_id})`), pipeline(child.stdout, fs.createWriteStream(source))]);
+    const cues = await (deps.captions || captionsFor)(source, dir);
+    if (!cues.length) {
+      log.info(`${videoId}: no captions, and nobody speaks`);
+      return null;
+    }
+    const run = { patient: true, keepTimes: true, models: new Set() };
+    const translated = await (deps.translateCues || translateCues)(cues, undefined, captionContext(info, title), run);
+    const srt = cuesToSrt(translated);
+    await fsp.mkdir(path.dirname(subCachePath(videoId, true)), { recursive: true });
+    await fsp.writeFile(subCachePath(videoId, true), srt);
+    const how = `captions made here, translated with ${deps.translateCues ? 'test translator' : translatorName(run.models)}`;
+    log.info(`${videoId}: Norwegian subtitles from ${how} (${translated.length} lines)`);
+    return { srt, how };
+  } catch (err) {
+    log.warn(`${videoId}: captions made here failed: ${err.message.split('\n')[0]}`);
+    return { srt: null, transient: err.transient ?? TRANSIENT.test(err.message) };
   } finally {
     fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
