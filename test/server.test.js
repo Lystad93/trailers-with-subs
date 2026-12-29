@@ -109,11 +109,11 @@ test('stream response is what AIOMetadata expects, and links play', async () => 
   const parsed = streams.map(aioToStream);
   assert.equal(parsed.length, 2);
   assert.ok(parsed.every(Boolean));
-  assert.equal(parsed[0].title, '🇳🇴 Norsk trailer — DUNE - Offisiell trailer (norsk tekst)');
+  assert.equal(parsed[0].title, '🇳🇴 Trailer - Dune (YouTube)');
   // A Norwegian trailer needs nothing added: the player fetches it from YouTube itself.
   assert.equal(parsed[0].ytId, 'NOduneNO001');
   assert.equal(parsed[0].url, undefined);
-  assert.equal(parsed[1].title, 'Main Trailer · norsk tekst hvis mulig (YouTube)');
+  assert.equal(parsed[1].title, 'Main Trailer · 🇳🇴 Tekst hvis mulig (YouTube)');
   assert.match(parsed[1].url, /\/play\/n9xhJrPXop4\/sub\.1080\.h264\.soft\.a\/[\w-]{16}\.mkv\?expire=\d+$/);
   assert.deepEqual(streams.map((s) => s.thumbnail), ['NOduneNO001', 'n9xhJrPXop4'].map((id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`));
   assert.equal(streams[1].description, `${parsed[1].title}\nYouTube`);
@@ -171,7 +171,7 @@ test('a trailer known to have no captions is not said to have Norwegian text', a
   const { buildStreams } = await import('../src/server.js');
   const { decodeConfig } = await import('../src/config.js');
   const titles = async () => (await buildStreams('movie', 'tt1160419', decodeConfig(''), base)).map((s) => s.title);
-  assert.equal((await titles())[1], 'Main Trailer · norsk tekst hvis mulig (YouTube)');
+  assert.equal((await titles())[1], 'Main Trailer · 🇳🇴 Tekst hvis mulig (YouTube)');
   await noteNoSubs('n9xhJrPXop4', true, true);
   assert.equal((await titles())[1], 'Main Trailer · uten tekst (YouTube)');
   // Once the subtitles are fetched they are promised, also in an answer that was kept.
@@ -179,7 +179,7 @@ test('a trailer known to have no captions is not said to have Norwegian text', a
   assert.match((await listed()).title, /uten tekst/);
   fs.mkdirSync(path.join(tmp, 'subs'), { recursive: true });
   fs.writeFileSync(path.join(tmp, 'subs', 'n9xhJrPXop4.a.srt'), 'tekst');
-  assert.equal((await listed()).title, 'Main Trailer · norsk tekst (YouTube)');
+  assert.equal((await listed()).title, 'Main Trailer · 🇳🇴 Tekst (YouTube)');
   assert.equal((await listed()).name, '🇳🇴 Tekstet');
   const final = aioLifetime([await listed()]);
   assert.ok(final > 21590 && final <= 21600, `kept ${final}s`);
@@ -210,6 +210,10 @@ test('a Norwegian trailer comes from YouTube or through the addon, whichever wor
   const first = async (settings) => (await buildStreams('movie', 'tt1160419', normalizeConfig(settings), base))[0];
   assert.equal((await first({})).ytId, 'NOduneNO001');
   assert.match((await first({ ytno: false })).url, /NOduneNO001/);
+  // How AIOStreams 2.39.4 tells YouTube links from others, and how it then finds the video.
+  const kept = (await first({ ytorder: true })).url;
+  assert.doesNotMatch(kept, /^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i);
+  assert.deepEqual([new URL(kept).hostname, new URL(kept).searchParams.get('v')], ['www.youtube.com', 'NOduneNO001']);
   await markBlocked('NOduneNO001', 'test'); // the server's country
   assert.equal((await first({ ytno: false })).ytId, 'NOduneNO001');
   await markBlocked('NOduneNO001', 'test', { viewer: true });
@@ -222,6 +226,7 @@ test('only links get an expiry, not YouTube ids', () => {
     { ytId: 'NOduneNO001' },
     { url: 'http://a/b.mkv?expire=1360' },
   ]);
+  assert.equal(withExpiry([{ url: 'https://www.youtube.com:443/watch?v=NOduneNO001' }], 60, 1000000)[0].url, 'https://www.youtube.com:443/watch?v=NOduneNO001&expire=1360');
 });
 
 test('unknown titles and bad input give empty lists, not errors', async () => {

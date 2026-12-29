@@ -40,6 +40,7 @@
     <label class="row"><input type="checkbox" id="kino"><span><b>Use Norwegian distributors’ and cinemas’ YouTube channels</b><small>Their trailers already have Norwegian text in the picture (or Norwegian voices), so they start fastest. SF Studios, Nordisk Film, UIP, Disney, Warner, Norsk Filmdistribusjon, Filmweb and others.</small></span></label>
     <label class="row"><input type="checkbox" id="nordic"><span><b>Danish or Swedish cinema trailers when there is no Norwegian one</b><small>From Danish and Swedish distributors’ YouTube channels, with Danish or Swedish text in the picture. Danish is tried first, then Swedish.</small></span></label>
     <label class="row"><input type="checkbox" id="ytno"><span><b>Play Norwegian trailers straight from YouTube</b><small>They need no added subtitles, so the app fetches them from YouTube itself: nothing is downloaded by the server, and they also work in Nuvio. Off = the server fetches them in the best quality.</small></span></label>
+    <label class="row"><input type="checkbox" id="ytorder"><span><b>Keep their place in the list (AIOStreams only)</b><small>AIOStreams moves YouTube links below all other trailers. This writes the links so that it leaves them where they are. Other apps may not be able to play them.</small></span></label>
     <label class="row"><input type="checkbox" id="sub"><span><b>English trailers with Norwegian subtitles</b><small>For films not in English, the trailer in the film’s own language is used too.</small></span></label>
     <div class="grid">
       <label class="field"><span>Max Norwegian trailers</span><input type="number" id="maxNo" min="0" max="10"></label>
@@ -87,7 +88,7 @@
     </div>
     <small id="burnNote" class="warn" style="margin:-6px 0 14px">Burned-in subtitles re-encode the whole video, which is slow on a small server. The server caps this at its BURN_MAX_HEIGHT (default 1080p).</small>
     <label class="row"><input type="checkbox" id="applestream"><span><b>Play Apple TV trailers straight from Apple</b><small>Nothing is downloaded to the server. For 4K, choose 2160 and one of the last two codecs. Turn it off if your player does not show the trailer or its subtitles: the server then makes a file of it.</small></span></label>
-    <label class="row"><input type="checkbox" id="yt"><span><b>Also list the plain YouTube video</b><small>Opens in Stremio’s own YouTube player, without the added subtitles.</small></span></label>
+    <label class="row"><input type="checkbox" id="yt"><span><b>Also list the original video (YouTube link)</b><small>An extra entry that opens the video in YouTube or your app’s YouTube player, without added text. With this off, the addon still fetches trailers from YouTube and adds Norwegian text to them: those say (YouTube) at the end.</small></span></label>
   </section>
 
   <section>

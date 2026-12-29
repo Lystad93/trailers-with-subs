@@ -91,7 +91,7 @@ the title's next one, and that Apple trailer is not listed for an hour. When App
 repeatedly, it is not asked for 10 minutes and YouTube is used.
 
 Norway has its own version of some trailers, with Norwegian text in the picture (Top Gun: Maverick, Barbie and Oppenheimer among them).
-Those are listed as "norsk tekst" and get no text from the addon. Apple does not say which they are; what gives them away
+Those are listed as "🇳🇴 Tekst" and get no text from the addon. Apple does not say which they are; what gives them away
 is a program id that neither the title's US page nor its Swedish one has. That was right for all 19 films tried in December 2026. This is only looked at when `VIEWER_COUNTRY` is `NO`. When the
 US version is in 4K and the Norwegian one is not, both are listed, and the 4K one goes first once its text is ready.
 
@@ -227,6 +227,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 |---|---|---|
 | Norwegian trailers | on | Norwegian cinema trailers and dubbed trailers |
 | Play Norwegian trailers straight from YouTube | on | They go out as YouTube ids, so the app fetches them itself and nothing is downloaded; they also work in Nuvio. Off = the server fetches them in the best quality |
+| Keep their place in the list (AIOStreams only) | off | AIOStreams moves YouTube links below all other trailers. On = they are written as `https://www.youtube.com:443/…`, which it leaves in place. Other apps may not play them |
 | Use Norwegian distributors' and cinemas' YouTube channels | on | Off = only the Norwegian trailers TMDB lists |
 | Danish or Swedish cinema trailers when there is no Norwegian one | on | Danish first, then Swedish |
 | English trailers with Norwegian subtitles | on | |
@@ -238,7 +239,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | Max resolution | 1080 | 480 to 2160 |
 | Video codec | H.264 | `h264` plays everywhere (YouTube has it up to 1080p); `vp9` = VP9 up to 4K and never AV1, for players without an AV1 decoder such as the NVIDIA Shield; `any` = best VP9/AV1 up to 4K |
 | Play Apple TV trailers straight from Apple | on | A playlist instead of a file on the server, see [Apple TV](#apple-tv). Off = an MKV |
-| Also list the plain YouTube video | off | Plays in Stremio's YouTube player, without the added subtitles |
+| Also list the original video (YouTube link) | off | An extra entry that opens the video in YouTube or the app's YouTube player, without added text. Trailers the addon fetches from YouTube and adds text to are listed either way |
 
 ## Server environment
 
@@ -378,7 +379,7 @@ time. The addon gives its links an `expire=` time, so AIOMetadata asks again:
 
 - after a minute when the lookup was incomplete (`PARTIAL_RECHECK_SECONDS`). One that found nothing is
   answered with 503 instead.
-- after 10 minutes while a trailer says *norsk tekst hvis mulig* (`OPEN_RECHECK_SECONDS`)
+- after 10 minutes while a trailer says *🇳🇴 Tekst hvis mulig* (`OPEN_RECHECK_SECONDS`)
 - after 6 hours otherwise (`FINAL_RECHECK_SECONDS`)
 
 How often the addon itself looks a title up again depends on how likely new trailers are. Until the new answer is
@@ -421,9 +422,9 @@ remembered per video or film, not per request.
   refuses, plays the trailer without subtitles and tries again 10 minutes later.
 - **No subtitles on a trailer.** The video has no captions at all (music-only trailers), or you have turned off
   auto-generated subtitles. The trailer still plays. The logs say which track was used. A trailer's
-  name says *norsk tekst* only when its subtitles are fetched already, *norsk tekst hvis mulig* before anyone
+  name says *🇳🇴 Tekst* only when its subtitles are fetched already, *🇳🇴 Tekst hvis mulig* before anyone
   has asked for them, and *uten tekst* once the video is known to have no captions. AIOMetadata shows the old
-  name until it asks again. A title reads like *Trailer 3 · 4K · norsk tekst · 2:40 (Plex)*: the language is named only when it is
+  name until it asks again. A title reads like *Trailer 3 · 4K · 🇳🇴 Tekst · 2:40 (Plex)*, and a Norwegian distributor's like *🇳🇴 Kinotrailer - Whalefall · 2:14 (20th Century Studios)*: the language is named only when it is
   not English, and the length shows which trailers are the same. A trailer found in two places is listed once, in 4K when one of
   them has it.
 - **"This video is available in United States, Canada …"** in the logs. The trailer is limited to other

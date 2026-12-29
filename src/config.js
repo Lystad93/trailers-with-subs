@@ -16,6 +16,7 @@ export const DEFAULTS = Object.freeze({
   first: 'uhd', // what comes first: uhd (a 4K trailer that gets Norwegian subtitles, then Norwegian trailers) | no | sub
   applestream: true, // Apple TV trailers as a playlist: the player fetches the picture from Apple, only the text comes from here
   ytno: true, // Norwegian trailers as plain YouTube ids: the app plays them straight from YouTube, nothing is downloaded
+  ytorder: false, // for AIOStreams: write those YouTube links so that it does not move them below the addon's own
   yt: false, // also list plain YouTube entries (Stremio's YouTube player, no added subtitles)
 });
 
@@ -59,6 +60,7 @@ export function normalizeConfig(raw) {
     first: ENUMS.first.includes(c.first) ? c.first : DEFAULTS.first,
     applestream: bool(c.applestream, DEFAULTS.applestream),
     ytno: bool(c.ytno, DEFAULTS.ytno),
+    ytorder: bool(c.ytorder, DEFAULTS.ytorder),
     yt: bool(c.yt, DEFAULTS.yt),
   };
 }

@@ -269,6 +269,9 @@ test('one place goes to a 4K trailer from YouTube when 4K is asked for', async (
   const n = (videoId, name, seconds) => ({ videoId, name, seconds, lang: 'en' });
   assert.equal(withoutRepeats([n('a', 'Trailer 3', 160), n('b', 'Trailer 3', 164)]).length, 1);
   assert.equal(withoutRepeats([n('a', 'Trailer', 160), n('b', 'Trailer', 164), n('c', 'Trailer 2', 162)]).length, 3);
+  const onPlex = { ...n('p', 'Trailer', 130), source: 'Plex' };
+  assert.deepEqual(withoutRepeats([onPlex, { ...n('y', 'Trailer', 134), uhd: true }]).map((t) => t.videoId), ['y'], 'Whalefall: a few seconds more at the end');
+  assert.equal(withoutRepeats([onPlex, n('y', 'New Trailer', 133)]).length, 2);
 });
 
 test('a trailer that failed is not listed for a while', async () => {
@@ -337,7 +340,7 @@ test('titles say what sets a trailer apart, and the language only when it is not
     apple: async () => [{ videoId: 'apple-titletest0001', name: 'T', text: 'no', uhd: true, lang: 'en', seconds: 183 }, { videoId: 'apple-titletest0002', name: 'Trailer', text: 'no', lang: 'fr', seconds: 59.6 }],
     plex: async () => [{ videoId: 'plex-iva-7001', name: 'Trailer 3', seconds: 160 }],
   });
-  assert.deepEqual(streams.map((x) => x.title), ['Trailer · 4K · norsk tekst · 3:03 (Apple TV)', 'Trailer · Fransk · norsk tekst · 1:00 (Apple TV)', 'Trailer 3 · uten tekst · 2:40 (Plex)'], 'no captions are made in this test');
+  assert.deepEqual(streams.map((x) => x.title), ['Trailer · 4K · 🇳🇴 Tekst · 3:03 (Apple TV)', 'Trailer · Fransk · 🇳🇴 Tekst · 1:00 (Apple TV)', 'Trailer 3 · uten tekst · 2:40 (Plex)'], 'no captions are made in this test');
 });
 
 test('playing a trailer does not wait for the lookups of a whole list', async () => {

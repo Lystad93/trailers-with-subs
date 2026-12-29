@@ -57,6 +57,10 @@ export function shortName(name, data) {
   return out.replace(/^official\s+(?=\S)/i, '').trim() || 'Trailer';
 }
 
+const numberIn = (title) => /\b(?:trailer|teaser)\s*#?\s*([2-9])\b/i.exec(title || '')?.[1];
+/** "20th Century Studios Norge" → "20th Century Studios": the flag says the rest. */
+export const studioOf = (channel) => String(channel || '').replace(/[\s-]*(?:Norge|Norway|Danmark|Sverige)$/i, '').trim() || 'YouTube';
+
 const DUB_HINT = /norsk\s*tale|norske\s*stemmer|dubb|norwegian\s*(voices|dub)|norsk\s*versjon|norsk\s*dub/i;
 const NORWEGIAN_HINT = /\b(norsk|norske|norwegian|norge|norway)\b/i;
 const OTHER_NORDIC = /\b(dansk|danish|svensk|swedish|suomi|finsk|finnish|islandsk|icelandic|swe|dk)\b/i;
@@ -97,7 +101,7 @@ export function isDubCandidate(entry, titles) {
 
 function noLabel(name, data) {
   const dubbed = DUB_HINT.test(name || '') || data.genres.includes(ANIMATION);
-  return dubbed ? '🇳🇴 Norsk tale' : '🇳🇴 Norsk trailer';
+  return dubbed ? '🇳🇴 Norsk tale' : '🇳🇴 Trailer';
 }
 
 const LANG_NAMES = { en: 'Engelsk', fr: 'Fransk', de: 'Tysk', es: 'Spansk', it: 'Italiensk', ja: 'Japansk', ko: 'Koreansk', sv: 'Svensk', da: 'Dansk', zh: 'Kinesisk', hi: 'Hindi', pt: 'Portugisisk', ru: 'Russisk', pl: 'Polsk', fi: 'Finsk', nl: 'Nederlandsk', tr: 'Tyrkisk', th: 'Thai', is: 'Islandsk' };
@@ -121,12 +125,16 @@ async function searchDubs(data, limit) {
 }
 
 // Two entries for one trailer: the same language and as long to the second, or nearly as long and with the same
-// number ("Trailer 3"), since some copies have a few seconds more at the end. A length that is not known says nothing.
+// number ("Trailer 3"), since some copies have a few seconds more at the end.
+// Two that are just called "Trailer" count too, when they come from different sources: 7 of 7 such pairs had the same sound
+// (2026-12-29), but 6 of 8 were different with a word like New or Teaser in a name. A length that is not known says nothing.
 const sameTrailer = (a, b) => {
   if (a.videoId === b.videoId) return true;
   if (!a.seconds || !b.seconds || a.lang !== b.lang) return false;
   const apart = Math.abs(a.seconds - b.seconds);
-  return apart <= 1 || (apart <= 6 && /\d/.test(a.name) && a.name.toLowerCase() === b.name?.toLowerCase());
+  if (apart <= 1) return true;
+  if (apart > 6 || a.name?.toLowerCase() !== b.name?.toLowerCase()) return false;
+  return /\d/.test(a.name) || (/^trailer$/i.test(a.name) && (a.source || 'YouTube') !== (b.source || 'YouTube'));
 };
 
 /** Lists the same trailer once. The first one stays, unless a later one is in 4K, which then takes its place.
@@ -150,8 +158,8 @@ const LIST_DAYS = { new: 1, released: 7, old: 30 }; // how long Apple's or Plex'
 // A Danish or Swedish cinema trailer has Danish or Swedish text in the picture: readable for a
 // Norwegian, and used when there is no Norwegian trailer.
 const NORDIC = {
-  da: { flag: '🇩🇰', label: '🇩🇰 Dansk tekst', plain: '🇩🇰 Dansk kinotrailer' },
-  sv: { flag: '🇸🇪', label: '🇸🇪 Svensk tekst', plain: '🇸🇪 Svensk kinotrailer' },
+  da: { flag: '🇩🇰', film: 'danishTitle' },
+  sv: { flag: '🇸🇪', film: 'swedishTitle' },
 };
 const SHORT_HINT = /\b(vertical|shorts?)\b|#shorts/i;
 
@@ -174,8 +182,11 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
           return [];
         })
       : Promise.resolve([]);
-  // Which of TMDB's videos can be watched here, when there is a key to ask with.
-  if (!(await regions(rankVideos(data.videos).slice(0, 20).map((v) => v.key), { budgetMs: left(1500) }))) partial = true;
+  const family = data.genres.includes(ANIMATION) || data.genres.includes(FAMILY);
+  // Norwegian distributors' own uploads: Norwegian text is already in the picture.
+  const fromChannels = config.no && config.kino ? channelTrailers(data, { preferDubbed: family, nordic: config.nordic }) : [];
+  // Which of the videos can be watched here, and how long they are, when there is a key to ask with.
+  if (!(await regions([...rankVideos(data.videos).slice(0, 20).map((v) => v.key), ...fromChannels.slice(0, 10).map((v) => v.id)], { budgetMs: left(1500) }))) partial = true;
   // A Norwegian trailer needs nothing added, so it can come from YouTube directly or through the
   // addon: one of the two is enough. One that gets subtitles has to be downloaded.
   const unreachable = (v) => isBlocked(v) && isBlockedForViewer(v);
@@ -185,26 +196,25 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const noVideos = config.no ? rankVideos(reachable).filter(isNo).slice(0, config.maxNo) : [];
   const norwegianFilm = NO_LANGS.has(data.originalLanguage);
 
-  const family = data.genres.includes(ANIMATION) || data.genres.includes(FAMILY);
+  const filmName = data.norwegianTitle || data.title;
   let no = [];
   let neighbours = []; // Danish, else Swedish
   if (config.no && config.kino) {
-    // Norwegian distributors' own uploads come first: Norwegian text is already in the picture.
-    for (const v of channelTrailers(data, { preferDubbed: family, nordic: config.nordic })) {
+    for (const v of fromChannels) { // these come first
       if (unreachable(v.id)) continue;
-      const name = `${v.title} (${v.channel})`;
+      const kind = `${v.teaser ? 'Kinoteaser' : 'Kinotrailer'}${numberIn(v.title) ? ` ${numberIn(v.title)}` : ''}`;
+      const about = { videoId: v.id, mode: 'no', upload: v.title, seconds: v.duration || lengthOf(v.id), source: studioOf(v.channel) };
       if (v.lang && v.lang !== 'no') {
         const n = NORDIC[v.lang];
-        if (!norwegianFilm && (!neighbours.length || neighbours[0].lang === v.lang)) neighbours.push({ videoId: v.id, mode: 'no', lang: v.lang, label: v.texted ? n.label : n.plain, name });
+        if (!norwegianFilm && (!neighbours.length || neighbours[0].lang === v.lang)) neighbours.push({ ...about, lang: v.lang, label: `${n.flag} ${kind}`, name: data[n.film] || data.title });
         continue;
       }
-      const label = v.dubbed ? '🇳🇴 Norsk tale' : norwegianFilm ? '🇳🇴 Norsk trailer' : v.texted ? '🇳🇴 Norsk tekst' : '🇳🇴 Norsk kinotrailer';
-      no.push({ videoId: v.id, mode: 'no', lang: 'no', label, name });
+      no.push({ ...about, lang: 'no', label: `🇳🇴 ${v.dubbed ? 'Norsk tale' : kind}`, name: filmName });
     }
     if (!channelsReady()) partial = true; // the channel lists are still being fetched
   }
   for (const v of noVideos) {
-    if (!no.some((n) => n.videoId === v.key)) no.push({ videoId: v.key, mode: 'no', lang: 'no', label: noLabel(v.name, data), name: v.name || 'Trailer' });
+    if (!no.some((n) => n.videoId === v.key)) no.push({ videoId: v.key, mode: 'no', lang: 'no', label: noLabel(v.name, data), name: filmName, upload: v.name, seconds: lengthOf(v.key) });
   }
 
   // 4K is shown when the settings ask for it. Text in the picture is only made in lower resolutions.
@@ -304,7 +314,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     if (results === null) partial = true;
     if (results === null) log.debug(`YouTube search for ${id} is still running; it will be cached for next time`);
     for (const r of results || []) {
-      if (!unreachable(r.id) && !no.some((n) => n.videoId === r.id)) no.push({ videoId: r.id, mode: 'no', lang: 'no', label: noLabel(r.title, data), name: r.title });
+      if (!unreachable(r.id) && !no.some((n) => n.videoId === r.id)) no.push({ videoId: r.id, mode: 'no', lang: 'no', label: noLabel(r.title, data), name: filmName, upload: r.title, seconds: r.duration || null });
     }
   }
 
@@ -318,7 +328,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   for (const t of [...appleTrailers, ...plexTrailers]) answers.set(t.videoId, false);
   const late = [...new Set(candidates.map((c) => c.videoId))].filter((v) => !answers.has(v));
   if (late.length) for (const [v, a] of await shorts(late, { budgetMs: left(shortsBudgetMs) })) answers.set(v, a);
-  const isShort = (t) => answers.get(t.videoId) === true || (answers.get(t.videoId) !== false && SHORT_HINT.test(t.name));
+  const isShort = (t) => answers.get(t.videoId) === true || (answers.get(t.videoId) !== false && SHORT_HINT.test(t.upload || t.name));
   if (candidates.some((c) => answers.get(c.videoId) === null)) partial = true; // asked, no answer yet
   const split = (list, max) => {
     const checked = list.filter((t) => answers.has(t.videoId));
