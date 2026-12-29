@@ -37,7 +37,7 @@ const infos = new Memo({ max: 100 });
 const PAUSE_MS = 10 * 60 * 1000;
 const limiter = createLimiter({ concurrency: 3, perSecond: 4 });
 // The sound of a trailer is about 25 small files, which a player fetches too. All trailers share this.
-const soundLimiter = createLimiter({ concurrency: 4, perSecond: 25 });
+const soundLimiter = createLimiter({ concurrency: 4, perSecond: 50 });
 // iTunes allows about 20 searches a minute. It has a pause of its own: when it refuses, Apple TV is still asked.
 const storeLimiter = createLimiter({ concurrency: 1, perSecond: 0.3 });
 const calm = () => ({ failures: 0, pausedUntil: 0 });
@@ -287,6 +287,8 @@ export function pickStreams(master, { maxHeight = 1080, codec = 'h264' } = {}) {
 // ---------------------------------------------------------------------------------------------
 // The trailer list
 
+const lengthOfPlaylist = (lines) => lines.reduce((sum, l) => sum + (l.startsWith('#EXTINF:') ? parseFloat(l.slice(8)) || 0 : 0), 0);
+
 async function usableTrailers(html, { max, translate, captions, fetchImpl }) {
   const out = [];
   const thumbnail = pictureOf(html);
@@ -305,6 +307,8 @@ async function usableTrailers(html, { max, translate, captions, fetchImpl }) {
     const lang = base(streams?.audio?.lang) || null;
     if (!streams || !(text === 'no' || (text === 'en' && translate) || (!text && captions && lang === 'en'))) continue;
     clips.set(t.videoId, { url: t.url, title: t.title }, 30 * DAY);
+    // Some have no length on the page; it is needed to spot the same trailer elsewhere.
+    t.duration ??= Math.round(lengthOfPlaylist(linesOf(await playlist((streams.audio || streams.video).url, fetchImpl).catch(() => '')))) || null;
     out.push({ videoId: t.videoId, name: t.title, text, uhd: pickStreams(master, { maxHeight: 2160, codec: 'any' }).video.height >= 2160, lang, seconds: t.duration, thumbnail });
   }
   // The ones with Apple's own text first; otherwise in the page's order.
@@ -363,7 +367,7 @@ export async function pickApple(info, { maxHeight, codec, fetchImpl = fetch }) {
   const { video, audio } = picked;
   const lines = linesOf(await playlist(video.url, fetchImpl));
   if (encrypted(lines) || (audio && encrypted(linesOf(await playlist(audio.url, fetchImpl))))) throw new Error('the Apple TV trailer is encrypted');
-  const duration = lines.reduce((sum, l) => sum + (l.startsWith('#EXTINF:') ? parseFloat(l.slice(8)) || 0 : 0), 0);
+  const duration = lengthOfPlaylist(lines);
   const master = [
     '#EXTM3U',
     ...(audio ? [`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="a",DEFAULT=YES,AUTOSELECT=YES,URI="${audio.url}"`] : []),
