@@ -333,6 +333,8 @@ test('titles say what sets a trailer apart, and the language only when it is not
   const short = (name) => shortName(name, film);
   assert.deepEqual(['Dune: Part Two', 'Dune: Part Two | Official Trailer 3', 'Official Trailer 3 (4K)', 'Official Trailer', 'Dune: Part Twofold'].map(short), ['Trailer', 'Trailer 3', 'Trailer 3', 'Trailer', 'Dune: Part Twofold']);
   assert.equal(shortName('Superman (2025)', { title: 'Superman' }), 'Trailer');
+  assert.equal(shortName('Harry Potter og Dødstalismanene - Del 1', { title: 'Harry Potter and the Deathly Hallows: Part 1', norwegianTitle: 'Harry Potter og dødstalismanene – del 1' }), 'Trailer');
+  assert.deepEqual(["Official Teaser - 'Familiar faces. Well, mostly.'", 'Only Murders in London Official Trailer', 'A very long name for a trailer, with much to say'].map(short), ['Teaser', 'Only Murders in London Trailer', 'A very long name for a…']);
   const web = async (url) => {
     const body = { '/3/movie/79': { title: 'T', imdb_id: 'tt0000079', original_language: 'en', genres: [], videos: { results: [] } } }[url.pathname];
     return { ok: Boolean(body), status: body ? 200 : 404, json: async () => body };

@@ -11,7 +11,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // All TMDB requests go through one queue: a few at a time, at a steady rate, and everyone waits
 // when TMDB says slow down. Catalog warm-ups ask about hundreds of titles in one go.
-export function createLimiter({ concurrency, perSecond }) {
+// `burst`: so many may start at once after a quiet spell. The rate over time stays the same.
+export function createLimiter({ concurrency, perSecond, burst = 1 }) {
+  const ahead = ((burst - 1) * 1000) / perSecond;
   let active = 0;
   let nextStart = 0;
   let pausedUntil = 0;
@@ -30,8 +32,8 @@ export function createLimiter({ concurrency, perSecond }) {
       return waiting.length;
     },
     /** With `now`, for someone who waits: ahead of the queue. It still counts towards the rate, and honours a pause. */
-    async run(fn, { now: ahead = false } = {}) {
-      if (ahead) {
+    async run(fn, { now: first = false } = {}) {
+      if (first) {
         if (pausedUntil > Date.now()) await sleep(pausedUntil - Date.now());
         nextStart = Math.max(Date.now(), nextStart) + 1000 / perSecond;
         return fn();
@@ -44,7 +46,7 @@ export function createLimiter({ concurrency, perSecond }) {
         // Space out request starts and honour a pause.
         for (;;) {
           const now = Date.now();
-          const at = Math.max(nextStart, pausedUntil);
+          const at = Math.max(nextStart - ahead, pausedUntil);
           if (at <= now) break;
           await sleep(at - now);
         }

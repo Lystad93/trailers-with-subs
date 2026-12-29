@@ -36,7 +36,7 @@ const infos = new Memo({ max: 100 });
 // lists do not wait for it.
 
 const PAUSE_MS = 10 * 60 * 1000;
-const limiter = createLimiter({ concurrency: 3, perSecond: 4 });
+const limiter = createLimiter({ concurrency: 4, perSecond: 4, burst: 8 }); // a series with six seasons takes eight requests
 // The sound of a trailer is about 25 small files, which a player fetches too. All trailers share this.
 const soundLimiter = createLimiter({ concurrency: 4, perSecond: 50 });
 // iTunes allows about 20 searches a minute. It has a pause of its own: when it refuses, Apple TV is still asked.
@@ -309,11 +309,15 @@ async function usableTrailers(html, { max, translate, captions, abroad, fetchImp
   const listed = trailersOnPage(html).map((t) => ({ ...t, home: true }));
   // The recap goes last: the one we know of (Slow Horses, 2026-12-29) is refused while the trailers beside it are not.
   const queue = [...listed.filter((t) => !t.recap).slice(0, max + 1), ...listed.filter((t) => t.recap).slice(0, 1)];
+  const ask = (t) => playlist(t.url, fetchImpl, { hosts: MASTER_HOSTS, mayRefuse: t.recap });
+  // Asked for together, as someone may be waiting for the list. The one beyond `max` only if it is needed.
+  const asked = new Map(queue.filter((t, i) => i < max || t.recap).map((t) => [t, ask(t)]));
+  for (const job of asked.values()) job.catch(() => {}); // seen below
   for (const t of queue) {
     if (out.length >= max) break;
     let master;
     try {
-      master = parseMaster(await playlist(t.url, fetchImpl, { hosts: MASTER_HOSTS, mayRefuse: t.recap }), t.url);
+      master = parseMaster(await (asked.get(t) || ask(t)), t.url);
     } catch (err) {
       if (/^Apple TV: /.test(err.message)) throw err; // not answered, as opposed to not usable
       log.debug(`${t.videoId}: ${err.message}`);

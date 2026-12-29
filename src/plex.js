@@ -29,7 +29,7 @@ export { captionsOn as canCaption } from './captions.js';
 
 const HEADERS = { accept: 'application/json', 'x-plex-client-identifier': randomUUID(), 'x-plex-product': 'Plex Web', 'x-plex-version': '4.141.1' };
 const PAUSE_MS = 10 * 60 * 1000;
-const limiter = createLimiter({ concurrency: 3, perSecond: 4 });
+const limiter = createLimiter({ concurrency: 4, perSecond: 4, burst: 8 }); // a series takes eight requests
 const tokens = new Memo({ max: 1 });
 const lists = new DiskMemo('plex-trailers', { max: 5000 }); // title → its trailers
 const files = new DiskMemo('plex-files', { max: 10000 }); // video id → { url, title, seconds, height }
