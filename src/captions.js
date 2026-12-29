@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { env, log } from './env.js';
+import { translatorName } from './translate.js';
 
 const bin = (name) => path.join(env.asrDir, 'bin', name);
 const model = (name) => path.join(env.asrDir, 'models', name);
@@ -25,7 +26,8 @@ export const ENGINES = {
   },
 };
 
-export const captionsOn = () => Object.hasOwn(ENGINES, env.asrEngine);
+/** Can a trailer without any captions get Norwegian text? Needs an engine that is switched on and a translator. */
+export const captionsOn = () => Object.hasOwn(ENGINES, env.asrEngine) && Boolean(translatorName());
 
 function run(command, args, { input = null, timeoutMs }) {
   return new Promise((resolve, reject) => {

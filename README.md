@@ -218,7 +218,7 @@ Two recognizers are supported: [TinyASR](https://github.com/dkaraush/tinyasr) (A
 
 ```bash
 docker build -t captions-bench -f asr/bench/Dockerfile "https://github.com/Lystad93/trailers-with-subs.git#claude/project-thread-9lag2b"
-docker exec trailers-with-subs env | docker run --rm --cpus 2 --env-file /dev/stdin --volumes-from trailers-with-subs --network container:trailers-with-subs captions-bench
+docker exec trailers-with-subs env | docker run --rm --cpus 2 --env-file /dev/stdin -e LOG_LEVEL=error --volumes-from trailers-with-subs --network container:trailers-with-subs captions-bench
 ```
 
 It uses the running addon's settings, cookies and routes to YouTube, waits 8 seconds between trailers, and changes nothing in the addon. Audio, captions and the recognized text (`texts.md`) are kept in `/data/captions-bench`, so a second run asks YouTube for nothing. Delete that folder and the `captions-bench` image afterwards.

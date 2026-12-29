@@ -584,7 +584,7 @@ export function captionContext(info, title) {
 // For a video without any captions: recognize the speech on this server and translate it. Null when
 // that is off or not possible, and when nobody speaks.
 async function ownCaptions(videoId, info, auto, deps) {
-  if (!auto || !(deps.captions || captionsOn()) || !(deps.translateCues || translatorName())) return null;
+  if (!auto || !(deps.captions || captionsOn())) return null;
   const picked = pickFormats(info);
   const format = picked?.audio || picked?.muxed;
   if (!format) return null;
