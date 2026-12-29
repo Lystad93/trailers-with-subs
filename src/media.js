@@ -14,7 +14,7 @@ import { noteShort } from './shorts.js';
 import { loadNoSubs, noteNoSubs, forgetNoSubs, NO_CAPTIONS_MS } from './nosubs.js';
 import { translateCues, translatorName } from './translate.js';
 import { isBlocked, loadBlocked, markBlocked, noteIfBlocked } from './blocked.js';
-import { isApple, getAppleInfo, forgetAppleInfo, pickApple, appleSourceArgs, fetchAppleSubtitle } from './apple.js';
+import { isApple, getAppleInfo, forgetAppleInfo, pickApple, appleSourceArgs, fetchAppleSubtitle, pickStreams, downloadAppleAudio } from './apple.js';
 import { isPlex, isDirect, getPlexInfo, plexSourceArgs } from './plex.js';
 import { vttToSrt, parseVtt, cleanCues, cuesToSrt } from './subtitles.js';
 
@@ -601,12 +601,12 @@ export function captionContext(info, title) {
 // that is off or not possible, and when nobody speaks.
 async function ownCaptions(videoId, info, auto, deps) {
   if (!auto || !(deps.captions || captionsOn())) return null;
-  const picked = pickFormats(info);
-  const format = picked?.audio || picked?.muxed;
+  const picked = info.apple ? null : pickFormats(info);
+  const format = info.apple ? pickStreams(info.apple)?.audio : picked?.audio || picked?.muxed;
   if (!format) return null;
   const title = await (deps.titleData || titleDataOf)(videoId, { tmdbKey: env.tmdbKey }).catch(() => null);
   // The recognizers know English only, and write nonsense for anything else.
-  const language = format.language || info.language || title?.originalLanguage || 'en';
+  const language = format.language || format.lang || info.language || title?.originalLanguage || 'en';
   if (!/^en/i.test(language)) {
     log.info(`${videoId}: no captions, and its language is "${language}", which is not recognized here`);
     return null;
@@ -614,11 +614,17 @@ async function ownCaptions(videoId, info, auto, deps) {
   // Its own folder and download: the build this belongs to may be over long before this is.
   const dir = await fsp.mkdtemp(path.join(workRoot, 'speech-'));
   try {
-    const infoPath = path.join(dir, 'info.json');
-    await fsp.writeFile(infoPath, JSON.stringify(info));
     const source = path.join(dir, 'audio');
-    const child = (deps.openSource || defaultOpenSource)(infoPath, format.format_id, info);
-    await Promise.all([waitExit(child, `yt-dlp(${format.format_id})`), pipeline(child.stdout, fs.createWriteStream(source))]);
+    const started = Date.now();
+    if (info.apple) {
+      await downloadAppleAudio(info, source, { fetchImpl: deps.fetchImpl });
+    } else {
+      const infoPath = path.join(dir, 'info.json');
+      await fsp.writeFile(infoPath, JSON.stringify(info));
+      const child = (deps.openSource || defaultOpenSource)(infoPath, format.format_id, info);
+      await Promise.all([waitExit(child, `yt-dlp(${format.format_id})`), pipeline(child.stdout, fs.createWriteStream(source))]);
+    }
+    log.info(`${videoId}: the sound was fetched in ${secs(Date.now() - started)}`);
     const cues = await (deps.captions || captionsFor)(source, dir);
     if (!cues.length) {
       log.info(`${videoId}: no captions, and nobody speaks`);

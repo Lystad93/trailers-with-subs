@@ -36,38 +36,42 @@ const infos = new Memo({ max: 100 });
 
 const PAUSE_MS = 10 * 60 * 1000;
 const limiter = createLimiter({ concurrency: 3, perSecond: 4 });
-let failures = 0;
-let pausedUntil = 0;
+// The sound of a trailer is about 25 small files, which a player fetches too. All trailers share this.
+const soundLimiter = createLimiter({ concurrency: 4, perSecond: 25 });
+// iTunes allows about 20 searches a minute. It has a pause of its own: when it refuses, Apple TV is still asked.
+const storeLimiter = createLimiter({ concurrency: 1, perSecond: 0.3 });
+const calm = () => ({ failures: 0, pausedUntil: 0 });
+let tvState = calm();
+let storeState = calm();
 
 const country = () => env.viewerCountry.toLowerCase();
 
-async function getText(url, fetchImpl, hosts) {
+async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => res.text(), state = tvState, name = 'Apple TV' } = {}) {
   const { protocol, hostname } = new URL(url);
   if (protocol !== 'https:' || !hosts.test(hostname)) throw new Error(`unexpected address for an Apple TV trailer: ${hostname}`);
-  return limiter.run(async () => {
-    if (Date.now() < pausedUntil) throw new Error('Apple TV: left alone for a while');
+  return by.run(async () => {
+    if (Date.now() < state.pausedUntil) throw new Error(`${name}: left alone for a while`);
     let status = 0;
     try {
       const res = await fetchImpl(url, { headers: { 'user-agent': BROWSER }, signal: AbortSignal.timeout(8000) });
       status = res.status;
       if (status !== 404 && !res.ok) throw new Error(`HTTP ${status}`);
-      const text = status === 404 ? null : await res.text();
-      failures = 0;
-      return text;
+      const body = status === 404 ? null : await read(res);
+      state.failures = 0;
+      return body;
     } catch (err) {
-      failures++;
-      if (status === 403 || status === 429 || failures >= 3) {
-        pausedUntil = Date.now() + PAUSE_MS;
-        failures = 0;
-        logThrottled('apple-paused', HOUR, 'warn', `Apple TV: ${err.message}; not asked for 10 minutes, YouTube trailers are used meanwhile`);
+      state.failures++;
+      if (status === 403 || status === 429 || state.failures >= 3) {
+        Object.assign(state, { pausedUntil: Date.now() + PAUSE_MS, failures: 0 });
+        logThrottled(`paused-${name}`, HOUR, 'warn', `${name}: ${err.message}; not asked for 10 minutes, other trailers are used meanwhile`);
       }
-      throw new Error(`Apple TV: ${err.message}`);
+      throw new Error(`${name}: ${err.message}`);
     }
   });
 }
 
-const page = (where, fetchImpl) => getText(`${TV}/${where}`, fetchImpl, MEDIA_HOSTS);
-const playlist = (url, fetchImpl, hosts = MEDIA_HOSTS) => getText(url, fetchImpl, hosts);
+const page = (where, fetchImpl) => request(`${TV}/${where}`, fetchImpl, MEDIA_HOSTS);
+const playlist = (url, fetchImpl, hosts = MEDIA_HOSTS) => request(url, fetchImpl, hosts);
 
 // ---------------------------------------------------------------------------------------------
 // From a title to its Apple TV page. Wikidata refuses a server that asks about one title after another,
@@ -133,6 +137,39 @@ export async function findAppleId({ imdb, tmdbType }, fetchImpl = fetch) {
   const kinds = tmdbType === 'tv' ? ['show', 'movie'] : ['movie', 'show'];
   const kind = kinds.find((k) => list[k][imdb]);
   return kind ? { kind, id: list[kind][imdb] } : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Films Wikidata has no Apple TV id for, which is most new ones: Apple's public iTunes search knows them by
+// name, and its link leads to the Apple TV page. Names are shared, so the year and the director or an actor must fit.
+
+const MAX_WAITING = 6; // while a whole catalog is looked up, the rest get this source the next time they are asked about
+let waiting = 0;
+const plainName = (s) => String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+async function pageFromStore({ title, originalTitle, year, directors = [], cast = [] }, fetchImpl) {
+  if (waiting >= MAX_WAITING) throw new Error('iTunes: too many films are waiting');
+  waiting++;
+  try {
+    const names = [title, originalTitle].map(plainName).filter(Boolean);
+    for (const store of new Set(['us', country()])) {
+      const query = new URLSearchParams({ term: title, country: store, limit: '200' }); // asked for films only, it finds nothing (December 2026)
+      const answer = await request(`https://itunes.apple.com/search?${query}`, fetchImpl, MEDIA_HOSTS, { by: storeLimiter, state: storeState, name: 'iTunes' });
+      const hits = (JSON.parse(answer || '{}').results || []).filter(
+        (r) => r.kind === 'feature-movie' && r.trackViewUrl && names.includes(plainName(String(r.trackName).replace(/\(\d{4}\)\s*$/, ''))) && Math.abs(Number(String(r.releaseDate).slice(0, 4)) - Number(year)) <= 1
+      );
+      for (const hit of hits.slice(0, 2)) {
+        const html = await request(hit.trackViewUrl, fetchImpl, MEDIA_HOSTS);
+        const maker = plainName(hit.artistName);
+        const text = plainName(html);
+        const same = directors.some((d) => maker.includes(plainName(d))) || cast.slice(0, 5).some((c) => text.includes(plainName(c.name)));
+        if (same && trailersOnPage(html).length) return html;
+      }
+    }
+    return null;
+  } finally {
+    waiting--;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -250,9 +287,8 @@ export function pickStreams(master, { maxHeight = 1080, codec = 'h264' } = {}) {
 // ---------------------------------------------------------------------------------------------
 // The trailer list
 
-async function usableTrailers({ kind, id }, { max, translate, fetchImpl }) {
+async function usableTrailers(html, { max, translate, captions, fetchImpl }) {
   const out = [];
-  const html = await page(`${country()}/${kind}/${id}`, fetchImpl);
   const thumbnail = pictureOf(html);
   for (const t of trailersOnPage(html).slice(0, max + 1)) {
     if (out.length >= max) break;
@@ -266,22 +302,30 @@ async function usableTrailers({ kind, id }, { max, translate, fetchImpl }) {
     }
     const text = subtitleIn(master, NORWEGIAN) ? 'no' : subtitleIn(master, ['en']) ? 'en' : null;
     const streams = pickStreams(master);
-    if (!streams || !(text === 'no' || (text === 'en' && translate))) continue;
+    const lang = base(streams?.audio?.lang) || null;
+    if (!streams || !(text === 'no' || (text === 'en' && translate) || (!text && captions && lang === 'en'))) continue;
     clips.set(t.videoId, { url: t.url, title: t.title }, 30 * DAY);
-    out.push({ videoId: t.videoId, name: t.title, text, lang: base(streams.audio?.lang) || null, seconds: t.duration, thumbnail });
+    out.push({ videoId: t.videoId, name: t.title, text, uhd: pickStreams(master, { maxHeight: 2160, codec: 'any' }).video.height >= 2160, lang, seconds: t.duration, thumbnail });
   }
-  return out;
+  // The ones with Apple's own text first; otherwise in the page's order.
+  const rank = (t) => ['no', 'en', null].indexOf(t.text);
+  return out.sort((a, b) => rank(a) - rank(b));
 }
 
 /**
- * The title's Apple TV trailers that can have Norwegian text: [{ videoId, name, text, lang, seconds, thumbnail }].
- * text: 'no' = Apple has Norwegian subtitles; 'en' = only English ones, listed when `translate` is set.
+ * The title's Apple TV trailers that can have Norwegian text: [{ videoId, name, text, uhd, lang, seconds, thumbnail }].
+ * text: 'no' = Apple has Norwegian subtitles; 'en' = only English ones, listed when `translate` is set;
+ * null = none, listed when `captions` is set and the trailer is in English. uhd: there is a 4K picture we can use.
  */
-export async function findAppleTrailers(title, { max = 2, translate = false, days = 1, fetchImpl = fetch } = {}) {
+export async function findAppleTrailers(title, { max = 2, translate = false, captions = false, days = 1, fetchImpl = fetch } = {}) {
   const target = await findAppleId(title, fetchImpl);
-  if (!target) return [];
-  const key = `${env.viewerCountry}:${target.id}:${max}:${translate ? 'en' : 'no'}`;
-  const found = await lists.wrap(key, (v) => (v.length ? days : Math.max(3, days)) * DAY, () => usableTrailers(target, { max, translate, fetchImpl }));
+  const byName = !target && title.tmdbType === 'movie' && title.title && title.year && (translate || captions);
+  if (!target && !byName) return [];
+  const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:2`;
+  const found = await lists.wrap(key, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
+    const html = target ? await page(`${country()}/${target.kind}/${target.id}`, fetchImpl) : await pageFromStore(title, fetchImpl);
+    return html ? usableTrailers(html, { max, translate, captions, fetchImpl }) : [];
+  });
   return found.filter((t) => !isBlocked(t.videoId));
 }
 
@@ -351,7 +395,21 @@ export async function fetchAppleSubtitle(info, key, { fetchImpl = fetch } = {}) 
   return parts.join('\n\n');
 }
 
-// Apple's pictures start at 10 seconds on their own clock. The subtitle files say so in this line.
+/** Writes the trailer's sound to a file for speech recognition. About 3 MB, needed once per trailer. */
+export async function downloadAppleAudio(info, file, { fetchImpl = fetch } = {}) {
+  const { url } = pickStreams(info.apple).audio;
+  const lines = linesOf(await playlist(url, fetchImpl));
+  if (lines[0] !== '#EXTM3U' || encrypted(lines)) throw new Error('the sound playlist cannot be read');
+  const named = lines.map((l) => (l.startsWith('#EXT-X-MAP:') ? attributes(l).URI : l.startsWith('#') ? null : l)).filter(Boolean);
+  const urls = [...new Set(named.map((l) => new URL(l, url).href))]; // parts that are byte ranges of one file: the whole file
+  const read = async (res) => Buffer.from(await res.arrayBuffer());
+  const parts = await Promise.all(urls.map((u) => request(u, fetchImpl, MEDIA_HOSTS, { by: soundLimiter, read })));
+  if (parts.includes(null)) throw new Error('a part of the sound is missing');
+  await fsp.writeFile(file, Buffer.concat(parts));
+}
+
+// Apple's pictures start at 10 seconds on their own clock (measured on 7 trailers, with and without
+// subtitles, 2026-12-29). The subtitle files say so in this line.
 const CLOCK = 'X-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000';
 
 /** The line that ties subtitle times to the picture, from one of the trailer's own subtitle files. */
@@ -368,6 +426,6 @@ export async function appleClock(info, { fetchImpl = fetch } = {}) {
 export function resetAppleForTests() {
   for (const memo of [lists, clips, infos]) memo.store.clear();
   idList = null;
-  failures = pausedUntil = retryAt = 0;
+  [tvState, storeState, retryAt] = [calm(), calm(), 0];
   return fsp.rm(listFile(), { force: true });
 }

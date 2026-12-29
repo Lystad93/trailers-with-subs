@@ -172,6 +172,7 @@ export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
       originalLanguage: orig || null,
       plot: details.overview || '',
       cast: (details.credits?.cast || []).slice(0, 12).map((c) => ({ name: c.name || '', role: c.character || '' })).filter((c) => c.name),
+      directors: (details.credits?.crew || []).filter((c) => c.job === 'Director').map((c) => c.name).filter(Boolean),
       genres: (details.genres || []).map((g) => g.id),
       videos,
     };

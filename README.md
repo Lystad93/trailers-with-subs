@@ -76,7 +76,18 @@ trailers, and the addon reads each one's playlist and looks at its subtitle trac
 
 1. Norwegian (`nb` or `no`): that track is used as it is. No translation.
 2. Only English: it is translated like YouTube's, when a translator is set up.
-3. Neither: the title uses YouTube as before.
+3. Neither: captions are made from Apple's sound (see [Captions for trailers without any](#captions-for-trailers-without-any))
+   when that is on and the trailer is in English. The sound is a separate file of about 3 MB, so this is the quickest source
+   for it. It is fetched once per trailer. Without captions, the title uses YouTube as before.
+
+Wikidata lacks most new films, so a film it has no Apple id for is looked up by name in Apple's public iTunes search. The
+year and the director or an actor have to fit. iTunes allows about 20 searches a minute; when many films wait, the rest are
+looked up the next time they are asked about, and answers are kept for days.
+
+**4K.** With *Max resolution* 2160 and *Video codec* `vp9` or `any`, an Apple trailer in 4K with Norwegian subtitles is
+listed before everything else, also before Norwegian trailers. Otherwise the quick sources come first (Apple, then Plex, then
+YouTube), and one of the places goes to a 4K trailer when there is one. YouTube's 4K trailers go through the server as files,
+which `CACHE_MAX_GB` limits.
 
 The picture is H.264 up to 1080p with stereo AAC sound; with *Video codec* set to `vp9` or `any` and a higher
 resolution, Apple's 4K HEVC (SDR) is used. Spots under 45 seconds and featurettes are left out, and teasers when there is a full trailer.
