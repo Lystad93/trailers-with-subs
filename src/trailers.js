@@ -125,12 +125,16 @@ async function searchDubs(data, limit) {
 }
 
 // Two entries for one trailer: the same language and as long to the second, or nearly as long and with the same
-// number ("Trailer 3"), since some copies have a few seconds more at the end. A length that is not known says nothing.
+// number ("Trailer 3"), since some copies have a few seconds more at the end.
+// Two that are just called "Trailer" count too, when they come from different sources: 7 of 7 such pairs had the same sound
+// (2026-12-29), but 6 of 8 were different with a word like New or Teaser in a name. A length that is not known says nothing.
 const sameTrailer = (a, b) => {
   if (a.videoId === b.videoId) return true;
   if (!a.seconds || !b.seconds || a.lang !== b.lang) return false;
   const apart = Math.abs(a.seconds - b.seconds);
-  return apart <= 1 || (apart <= 6 && /\d/.test(a.name) && a.name.toLowerCase() === b.name?.toLowerCase());
+  if (apart <= 1) return true;
+  if (apart > 6 || a.name?.toLowerCase() !== b.name?.toLowerCase()) return false;
+  return /\d/.test(a.name) || (/^trailer$/i.test(a.name) && (a.source || 'YouTube') !== (b.source || 'YouTube'));
 };
 
 /** Lists the same trailer once. The first one stays, unless a later one is in 4K, which then takes its place.
