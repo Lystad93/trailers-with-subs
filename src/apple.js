@@ -189,14 +189,18 @@ function pictureOf(html) {
   return /\bcontent="(https:\/\/[^"\s]+)"/i.exec(tag)?.[1].replaceAll('&amp;', '&') || null;
 }
 
+const programOf = ({ programId, hlsUrl }) => String(programId ?? '') || (URL.canParse(hlsUrl) && new URL(hlsUrl).searchParams.get('id')) || null;
+
 function* playables(node) {
   if (!node || typeof node !== 'object') return;
   if (node.assets?.hlsUrl && TITLE_ID.test(node.canonicalId || '')) {
-    yield { videoId: videoIdOf(node.canonicalId), url: node.assets.hlsUrl, title: node.title || 'Trailer', duration: Number(node.duration) || null };
+    yield { videoId: videoIdOf(node.canonicalId), url: node.assets.hlsUrl, title: node.title || 'Trailer', programId: programOf(node.assets), duration: Number(node.duration) || null };
     return;
   }
   for (const child of Object.values(node)) yield* playables(child);
 }
+
+const pageIdOf = (html) => /\buts\.col\.Trailers\.(umc\.cmc\.[a-z0-9]+)/.exec(html || '')?.[1];
 
 /** The full trailers on a title's page, in the page's order; teasers and the like only when there is nothing else. */
 export function trailersOnPage(html) {
@@ -292,10 +296,14 @@ export function pickStreams(master, { maxHeight = 1080, codec = 'h264' } = {}) {
 
 const lengthOfPlaylist = (lines) => lines.reduce((sum, l) => sum + (l.startsWith('#EXTINF:') ? parseFloat(l.slice(8)) || 0 : 0), 0);
 
-async function usableTrailers(html, { max, translate, captions, fetchImpl }) {
+// Studios give Norway its own version of some trailers, with Norwegian text in the picture. Nothing in the
+// trailer's own data says so, but the US page then has another program. So said frames of the films tried on
+// 2026-12-29 (see the README). `abroad` gives the US page's trailers.
+async function usableTrailers(html, { max, translate, captions, abroad, fetchImpl }) {
   const out = [];
   const thumbnail = pictureOf(html);
-  for (const t of trailersOnPage(html).slice(0, max + 1)) {
+  const queue = trailersOnPage(html).slice(0, max + 1).map((t) => ({ ...t, home: true }));
+  for (const t of queue) {
     if (out.length >= max) break;
     let master;
     try {
@@ -308,30 +316,45 @@ async function usableTrailers(html, { max, translate, captions, fetchImpl }) {
     const text = subtitleIn(master, NORWEGIAN) ? 'no' : subtitleIn(master, ['en']) ? 'en' : null;
     const streams = pickStreams(master);
     const lang = base(streams?.audio?.lang) || null;
-    if (!streams || !(text === 'no' || (text === 'en' && translate) || (!text && captions && lang === 'en'))) continue;
-    clips.set(t.videoId, { url: t.url, title: t.title }, 30 * DAY);
+    const others = streams && !text && t.home && abroad ? await abroad() : [];
+    const burned = Boolean(t.programId) && others.length > 0 && !others.some((o) => o.programId === t.programId || o.videoId === t.videoId);
+    // The version without the text may be in 4K where this one is not.
+    if (burned) queue.push(...others.filter((o) => !queue.some((q) => q.videoId === o.videoId)).slice(0, 1));
+    if (!streams || !(burned || text === 'no' || (text === 'en' && translate) || (!text && captions && lang === 'en'))) continue;
+    if (burned) infos.store.delete(t.videoId);
+    clips.set(t.videoId, { url: t.url, title: t.title, burned }, 30 * DAY);
     // Some have no length on the page; it is needed to spot the same trailer elsewhere.
     t.duration ??= Math.round(lengthOfPlaylist(linesOf(await playlist((streams.audio || streams.video).url, fetchImpl).catch(() => '')))) || null;
-    out.push({ videoId: t.videoId, name: t.title, text, uhd: pickStreams(master, { maxHeight: 2160, codec: 'any' }).video.height >= 2160, lang, seconds: t.duration, thumbnail });
+    out.push({ videoId: t.videoId, name: t.title, text: burned ? 'burned' : text, uhd: pickStreams(master, { maxHeight: 2160, codec: 'any' }).video.height >= 2160, lang, seconds: t.duration, thumbnail });
   }
   // The ones with Apple's own text first; otherwise in the page's order.
-  const rank = (t) => ['no', 'en', null].indexOf(t.text);
+  const rank = (t) => ['no', 'burned', 'en', null].indexOf(t.text);
   return out.sort((a, b) => rank(a) - rank(b));
 }
 
 /**
  * The title's Apple TV trailers that can have Norwegian text: [{ videoId, name, text, uhd, lang, seconds, thumbnail }].
- * text: 'no' = Apple has Norwegian subtitles; 'en' = only English ones, listed when `translate` is set;
+ * text: 'no' = Apple has Norwegian subtitles; 'burned' = Norwegian text is in the picture already; 'en' = only English ones, listed when `translate` is set;
  * null = none, listed when `captions` is set and the trailer is in English. uhd: there is a 4K picture we can use.
  */
 export async function findAppleTrailers(title, { max = 2, translate = false, captions = false, days = 1, fetchImpl = fetch } = {}) {
   const target = await findAppleId(title, fetchImpl);
   const byName = !target && title.tmdbType === 'movie' && title.title && title.year && (translate || captions);
   if (!target && !byName) return [];
-  const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:2`;
+  const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:3`;
   const found = await lists.wrap(key, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
-    const html = target ? await page(`${country()}/${target.kind}/${target.id}`, fetchImpl) : await pageFromStore(title, fetchImpl);
-    return html ? usableTrailers(html, { max, translate, captions, fetchImpl }) : [];
+    let html = target ? await page(`${country()}/${target.kind}/${target.id}`, fetchImpl) : await pageFromStore(title, fetchImpl);
+    if (!html) return [];
+    let abroad = null;
+    if (country() === 'no') {
+      const where = target ? `${target.kind}/${target.id}` : pageIdOf(html) && `movie/${pageIdOf(html)}`;
+      let theirs = null;
+      abroad = async () => trailersOnPage((theirs ??= where ? await page(`us/${where}`, fetchImpl) : null));
+      // By name it is mostly the US page that is found.
+      const ours = !target && where ? await page(`no/${where}`, fetchImpl) : null;
+      if (trailersOnPage(ours).length) html = ours;
+    }
+    return usableTrailers(html, { max, translate, captions, abroad, fetchImpl });
   });
   return found.filter((t) => !isBlocked(t.videoId));
 }
@@ -343,8 +366,9 @@ async function clipFromPage(videoId, fetchImpl) {
   const html = await page(`${country()}/clip/${clipIdOf(videoId)}`, fetchImpl, { now: true });
   const clip = [...playables(pageData(html))].find((p) => p.videoId === videoId);
   if (!clip) throw new Error('Apple TV no longer has this trailer');
-  clips.set(videoId, { url: clip.url, title: clip.title }, 30 * DAY);
-  return clip;
+  const burned = Boolean(clips.get(videoId)?.burned);
+  clips.set(videoId, { url: clip.url, title: clip.title, burned }, 30 * DAY);
+  return { ...clip, burned };
 }
 
 /** The trailer's details in the shape yt-dlp gives YouTube's, as far as the subtitle steps need it. */
@@ -357,7 +381,7 @@ export function getAppleInfo(videoId, { fetchImpl = fetch } = {}) {
       : await load(await clipFromPage(videoId, fetchImpl));
     const subtitles = {};
     for (const track of [subtitleIn(master, NORWEGIAN), subtitleIn(master, ['en'])]) if (track) subtitles[track.lang] = [{ url: track.url }];
-    return { id: videoId, title: clip.title, apple: master, subtitles, automatic_captions: {} };
+    return { id: videoId, title: clip.title, apple: master, burned: Boolean(clip.burned), subtitles, automatic_captions: {} };
   });
 }
 

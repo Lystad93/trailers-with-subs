@@ -329,7 +329,7 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
   const infoPath = path.join(workDir, 'info.json');
   await fsp.writeFile(infoPath, JSON.stringify(info));
 
-  const withSubs = profile.mode === 'sub';
+  const withSubs = profile.mode === 'sub' && !info.burned; // Norwegian text in the picture is enough
   const wantBurn = withSubs && profile.subs === 'burn';
   const wanted = {
     maxHeight: wantBurn ? Math.min(profile.q, env.burnMaxHeight) : profile.q,

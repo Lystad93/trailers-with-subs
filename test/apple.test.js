@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import './tmp-cache.js';
 import { findAppleId, findAppleTrailers, trailersOnPage, parseMaster, pickStreams, subtitleIn, getAppleInfo, fetchAppleSubtitle, pickApple, appleSourceArgs, isApple, resetAppleForTests } from '../src/apple.js';
+import { appleStream } from '../src/applestream.js';
 import { findTrailers, shortName, withoutAds, withoutRepeats } from '../src/trailers.js';
 import { env } from '../src/env.js';
 import { buildStreams } from '../src/server.js';
@@ -360,4 +361,41 @@ test('playing a trailer does not wait for the lookups of a whole list', async ()
   assert.ok(Date.now() - t0 < 400, `took ${Date.now() - t0}ms`);
   assert.ok(looked < 10, `${looked} lookups were done`);
   await Promise.all(lookups);
+});
+
+test('Norway’s own version of a trailer has text in the picture, and gets none from us', async () => {
+  const own = clip('norwegianversion1', 'Trailer', 140);
+  own.playable.assets.programId = '458110301';
+  const theirs = clip('americanversion11', 'Trailer', 143);
+  theirs.playable.assets.programId = '454477618';
+  const hd = masterOf([]).split('\n').filter((l, i, all) => !/3840/.test(l) && !/3840/.test(all[i - 1] || '')).join('\n');
+  const id = 'umc.cmc.3t6dvnnr87zwd4wmvpdx5came';
+  const FILM = { imdb: 'tt16311594', tmdbType: 'movie' };
+  const web = (no, us) => fakeWeb([...WIKIDATA, [`/no/movie/${id}`, pageOf([no])], [`/us/movie/${id}`, pageOf([us])], ['a=norwegianversion1', hd], ['playlist.m3u8', masterOf([])], ['.m3u8', '#EXTM3U\n#EXTINF:140,\na.m4s']]);
+  const { fetchImpl } = web(own, theirs);
+  const found = await findAppleTrailers(FILM, { captions: true, fetchImpl });
+  assert.deepEqual(found.map((t) => [t.videoId, t.text, t.uhd]), [['apple-norwegianversion1', 'burned', false], ['apple-americanversion11', null, true]], 'and the 4K one without text');
+  assert.equal((await findAppleTrailers(FILM, { fetchImpl })).length, 1, 'also when no captions can be made');
+  const info = await getAppleInfo('apple-norwegianversion1', { fetchImpl });
+  assert.equal(info.burned, true);
+  const deps = { fetchImpl, getInfo: async () => info, captions: async () => assert.fail('nothing to recognize') };
+  const played = await appleStream('apple-norwegianversion1', parseProfile('sub.2160.any.soft.a'), deps);
+  assert.deepEqual([played.vtt, played.burned], [null, true]);
+
+  await resetAppleForTests();
+  const same = web(own, own);
+  assert.deepEqual((await findAppleTrailers(FILM, { captions: true, fetchImpl: same.fetchImpl })).map((t) => t.text), [null], 'the same program everywhere');
+});
+
+test('text in the picture goes first until the 4K one has its own', async () => {
+  const [hd, uhd] = [{ videoId: 'a', name: 'Trailer', seconds: 140, lang: 'en', burned: true }, { videoId: 'b', name: 'Trailer', seconds: 140, lang: 'en', uhd: true }];
+  assert.deepEqual(withoutRepeats([hd, uhd, { ...uhd, videoId: 'c' }]).map((t) => t.videoId), ['a', 'b']);
+  const web = async (url) => {
+    const ok = url.pathname === '/3/movie/80';
+    return { ok, status: ok ? 200 : 404, json: async () => ({ title: 'T', imdb_id: 'tt0000080', original_language: 'en', genres: [], videos: { results: [] } }) };
+  };
+  const apple = async () => [{ videoId: 'apple-uhduhduhduhd', name: 'Trailer', text: null, uhd: true, lang: 'en', seconds: 140 }, { videoId: 'apple-burnedburned', name: 'Trailer', text: 'burned', uhd: false, lang: 'en', seconds: 140 }].reverse();
+  const order = async (ready) => (await findTrailers('movie', 'tmdb:80', normalizeConfig({ search: 'off', kino: false, q: 2160, codec: 'vp9' }), { tmdbKey: 'k', fetchImpl: web, regions: async () => true, shorts: async () => new Map(), apple, plex: null, captions: () => true, down: () => false, ready })).map((t) => t.videoId);
+  assert.deepEqual(await order(() => false), ['apple-burnedburned', 'apple-uhduhduhduhd']);
+  assert.deepEqual(await order((v) => v === 'apple-uhduhduhduhd'), ['apple-uhduhduhduhd', 'apple-burnedburned']);
 });

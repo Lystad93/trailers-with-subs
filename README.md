@@ -90,6 +90,11 @@ Apple TV needs no account, cookies or proxy. Encrypted playlists are refused. Wh
 the title's next one, and that Apple trailer is not listed for an hour. When Apple refuses or fails
 repeatedly, it is not asked for 10 minutes and YouTube is used.
 
+Norway has its own version of some trailers, with Norwegian text in the picture (Top Gun: Maverick, Barbie and Oppenheimer).
+Those are listed as "norsk tekst" and get no text from the addon. Apple does not say which they are; what gives them away
+is that the trailer on the title's US page has another program id. This is only looked at when `VIEWER_COUNTRY` is `NO`. When the
+US version is in 4K and the Norwegian one is not, both are listed, and the 4K one goes first once its text is ready.
+
 In practice this helps with Apple's own films and series. Of 15 titles checked in December 2026, all five Apple
 originals had Norwegian subtitles, and none of the others had any.
 
