@@ -29,7 +29,13 @@ export function createLimiter({ concurrency, perSecond }) {
     get queued() {
       return waiting.length;
     },
-    async run(fn) {
+    /** With `now`, for someone who waits: ahead of the queue. It still counts towards the rate, and honours a pause. */
+    async run(fn, { now: ahead = false } = {}) {
+      if (ahead) {
+        if (pausedUntil > Date.now()) await sleep(pausedUntil - Date.now());
+        nextStart = Math.max(Date.now(), nextStart) + 1000 / perSecond;
+        return fn();
+      }
       await new Promise((resolve) => {
         waiting.push(resolve);
         pump();

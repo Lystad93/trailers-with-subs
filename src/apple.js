@@ -46,7 +46,7 @@ let storeState = calm();
 
 const country = () => env.viewerCountry.toLowerCase();
 
-async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => res.text(), state = tvState, name = 'Apple TV' } = {}) {
+async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => res.text(), state = tvState, name = 'Apple TV', now = false } = {}) {
   const { protocol, hostname } = new URL(url);
   if (protocol !== 'https:' || !hosts.test(hostname)) throw new Error(`unexpected address for an Apple TV trailer: ${hostname}`);
   return by.run(async () => {
@@ -67,11 +67,14 @@ async function request(url, fetchImpl, hosts, { by = limiter, read = (res) => re
       }
       throw new Error(`${name}: ${err.message}`);
     }
-  });
+  }, { now });
 }
 
-const page = (where, fetchImpl) => request(`${TV}/${where}`, fetchImpl, MEDIA_HOSTS);
-const playlist = (url, fetchImpl, hosts = MEDIA_HOSTS) => request(url, fetchImpl, hosts);
+// Lookups for the trailer lists come in bursts of hundreds and take their turn. What one trailer needs to
+// be played is a handful, and goes first (`now`): someone may be waiting for it.
+const page = (where, fetchImpl, options) => request(`${TV}/${where}`, fetchImpl, MEDIA_HOSTS, options);
+const playlist = (url, fetchImpl, { hosts = MEDIA_HOSTS, ...options } = {}) => request(url, fetchImpl, hosts, options);
+const playing = (url, fetchImpl, hosts) => playlist(url, fetchImpl, { hosts, now: true });
 
 // ---------------------------------------------------------------------------------------------
 // From a title to its Apple TV page. Wikidata refuses a server that asks about one title after another,
@@ -296,7 +299,7 @@ async function usableTrailers(html, { max, translate, captions, fetchImpl }) {
     if (out.length >= max) break;
     let master;
     try {
-      master = parseMaster(await playlist(t.url, fetchImpl, MASTER_HOSTS), t.url);
+      master = parseMaster(await playlist(t.url, fetchImpl, { hosts: MASTER_HOSTS }), t.url);
     } catch (err) {
       if (/^Apple TV: /.test(err.message)) throw err; // not answered, as opposed to not usable
       log.debug(`${t.videoId}: ${err.message}`);
@@ -337,7 +340,7 @@ export async function findAppleTrailers(title, { max = 2, translate = false, cap
 // Playing one
 
 async function clipFromPage(videoId, fetchImpl) {
-  const html = await page(`${country()}/clip/${clipIdOf(videoId)}`, fetchImpl);
+  const html = await page(`${country()}/clip/${clipIdOf(videoId)}`, fetchImpl, { now: true });
   const clip = [...playables(pageData(html))].find((p) => p.videoId === videoId);
   if (!clip) throw new Error('Apple TV no longer has this trailer');
   clips.set(videoId, { url: clip.url, title: clip.title }, 30 * DAY);
@@ -347,7 +350,7 @@ async function clipFromPage(videoId, fetchImpl) {
 /** The trailer's details in the shape yt-dlp gives YouTube's, as far as the subtitle steps need it. */
 export function getAppleInfo(videoId, { fetchImpl = fetch } = {}) {
   return infos.wrap(videoId, HOUR, async () => {
-    const load = async (clip) => ({ clip, master: parseMaster(await playlist(clip.url, fetchImpl, MASTER_HOSTS), clip.url) });
+    const load = async (clip) => ({ clip, master: parseMaster(await playing(clip.url, fetchImpl, MASTER_HOSTS), clip.url) });
     const known = clips.get(videoId);
     const { clip, master } = known
       ? await load(known).catch(async () => load(await clipFromPage(videoId, fetchImpl)))
@@ -365,8 +368,8 @@ export async function pickApple(info, { maxHeight, codec, fetchImpl = fetch }) {
   const picked = pickStreams(info.apple, { maxHeight, codec });
   if (!picked) return null;
   const { video, audio } = picked;
-  const lines = linesOf(await playlist(video.url, fetchImpl));
-  if (encrypted(lines) || (audio && encrypted(linesOf(await playlist(audio.url, fetchImpl))))) throw new Error('the Apple TV trailer is encrypted');
+  const [lines, sound] = await Promise.all([video, audio].map(async (s) => (s ? linesOf(await playing(s.url, fetchImpl)) : [])));
+  if (encrypted(lines) || encrypted(sound)) throw new Error('the Apple TV trailer is encrypted');
   const duration = lengthOfPlaylist(lines);
   const master = [
     '#EXTM3U',
@@ -390,19 +393,19 @@ export const appleSourceArgs = (file) => [
 /** A subtitle track as one WebVTT text. Its times count from the start of the trailer. */
 export async function fetchAppleSubtitle(info, key, { fetchImpl = fetch } = {}) {
   const { url } = info.subtitles[key][0];
-  const lines = linesOf(await playlist(url, fetchImpl));
+  const lines = linesOf(await playing(url, fetchImpl));
   if (lines[0] !== '#EXTM3U' || encrypted(lines)) throw new Error('the subtitle playlist cannot be read');
   // Parts of one file (byte ranges) are fetched as the whole file.
   const files = new Set(lines.filter((l) => !l.startsWith('#')).map((l) => new URL(l, url).href));
   const parts = [];
-  for (const file of files) parts.push(await playlist(file, fetchImpl));
+  for (const file of files) parts.push(await playing(file, fetchImpl));
   return parts.join('\n\n');
 }
 
 /** Writes the trailer's sound to a file for speech recognition. About 3 MB, needed once per trailer. */
 export async function downloadAppleAudio(info, file, { fetchImpl = fetch } = {}) {
   const { url } = pickStreams(info.apple).audio;
-  const lines = linesOf(await playlist(url, fetchImpl));
+  const lines = linesOf(await playing(url, fetchImpl));
   if (lines[0] !== '#EXTM3U' || encrypted(lines)) throw new Error('the sound playlist cannot be read');
   const named = lines.map((l) => (l.startsWith('#EXT-X-MAP:') ? attributes(l).URI : l.startsWith('#') ? null : l)).filter(Boolean);
   const urls = [...new Set(named.map((l) => new URL(l, url).href))]; // parts that are byte ranges of one file: the whole file

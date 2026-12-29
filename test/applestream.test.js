@@ -139,3 +139,23 @@ test('the server signs the playlist links too, and gives them for Apple trailers
     server.close();
   }
 });
+
+test('the wait for text is counted from when play is pressed', async () => {
+  const slow = { subWaitMs: 300, getInfo: async (id) => (await new Promise((r) => setTimeout(r, 200)), infoOf(id)), fetchSubtitle: () => new Promise((r) => setTimeout(() => r(VTT), 1000)) };
+  const t0 = Date.now();
+  const res = await ask(newId(), 'm3u8', slow);
+  assert.equal(res.status, 200);
+  assert.doesNotMatch(res.body, /SUBTITLES/);
+  assert.ok(Date.now() - t0 < 450, `took ${Date.now() - t0}ms`);
+});
+
+test('when Apple itself is slow, another trailer is played, or this one if there is none', async () => {
+  const late = (ms) => ({ subWaitMs: 20, getInfo: async (id) => (await new Promise((r) => setTimeout(r, ms)), infoOf(id)) });
+  const id = newId();
+  const other = await ask(id, 'm3u8', { ...late(1500), alternative: async () => '../../next/p/s.mkv' });
+  assert.deepEqual([other.status, other.location], [302, '../../next/p/s.mkv']);
+  assert.ok(!isBlocked(id), 'slow once is not a reason to leave it out of the lists');
+  assert.equal((await ask(newId(), 'm3u8', { ...late(700), alternative: async () => null })).status, 200);
+  // Found too late: Apple has answered meanwhile.
+  assert.equal((await ask(newId(), 'm3u8', { ...late(700), alternative: () => new Promise((r) => setTimeout(r, 1500, '../../next/p/s.mkv')) })).status, 200);
+});

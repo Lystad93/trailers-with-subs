@@ -338,3 +338,26 @@ test('titles say what sets a trailer apart, and the language only when it is not
   });
   assert.deepEqual(streams.map((x) => x.title), ['Trailer · 4K · norsk tekst · 3:03 (Apple TV)', 'Trailer · Fransk · norsk tekst · 1:00 (Apple TV)', 'Trailer 3 · uten tekst · 2:40 (Plex)'], 'no captions are made in this test');
 });
+
+test('playing a trailer does not wait for the lookups of a whole list', async () => {
+  const id = 'umc.cmc.aaaaaaaaaaaaaaaaaaaa';
+  const ids = Array.from({ length: 12 }, (_, i) => `tt99000${10 + i}`);
+  const { fetchImpl } = fakeWeb([
+    ['wdt:P9586', `imdb,apple\r\n${ids.map((tt, i) => `${tt},${id}${i}`).join('\r\n')}\r\n`],
+    WIKIDATA[1],
+    ['/clip/', pageOf(CLIPS)],
+    ['tv.apple.com/no/movie', pageOf([])],
+    ['playlist.m3u8', FULL],
+    ['.m3u8', '#EXTM3U\n#EXTINF:150,\na.m4s'],
+  ]);
+  await findAppleId({ imdb: ids[0] }, fetchImpl); // the list of ids is there
+  let looked = 0;
+  const lookups = ids.map((imdb) => findAppleTrailers({ imdb, tmdbType: 'movie' }, { fetchImpl }).catch(() => {}).then(() => looked++));
+  await new Promise((r) => setTimeout(r, 50));
+  const t0 = Date.now();
+  const picked = await pickApple(await getAppleInfo('apple-trailertwotrailer', { fetchImpl }), { maxHeight: 2160, codec: 'any', fetchImpl });
+  assert.equal(picked.duration, 150);
+  assert.ok(Date.now() - t0 < 400, `took ${Date.now() - t0}ms`);
+  assert.ok(looked < 10, `${looked} lookups were done`);
+  await Promise.all(lookups);
+});

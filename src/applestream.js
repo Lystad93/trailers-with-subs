@@ -9,6 +9,7 @@ import { isBlocked, markBlocked } from './blocked.js';
 import { parseVtt, cuesToVtt } from './subtitles.js';
 
 const HOUR = 60 * 60 * 1000;
+const SLACK_MS = 500;
 const kept = new Memo({ max: 200 });
 
 /** Whether a trailer with these settings can be played this way. Text in the picture needs a video of our own. */
@@ -44,20 +45,34 @@ function masterOf({ video, audio }, subtitles) {
 const subtitlePlaylist = (file, seconds) =>
   ['#EXTM3U', `#EXT-X-TARGETDURATION:${Math.ceil(seconds)}`, '#EXT-X-VERSION:3', '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD', `#EXTINF:${seconds.toFixed(3)},`, file, '#EXT-X-ENDLIST', ''].join('\n');
 
-async function prepare(videoId, profile, deps) {
-  const started = Date.now();
-  const info = await (deps.getInfo || getAppleInfo)(videoId);
-  const picked = await pickApple(info, { maxHeight: profile.q, codec: profile.codec, fetchImpl: deps.fetchImpl });
+const waitMs = (deps) => deps.subWaitMs ?? env.subWaitMs;
+
+async function pickedFrom(info, profile, { fetchImpl }) {
+  const picked = await pickApple(info, { maxHeight: profile.q, codec: profile.codec, fetchImpl });
   if (!picked) throw new Error('no playable formats');
   if (picked.duration > env.maxDuration) throw new Error(`video is ${Math.round(picked.duration)}s, longer than MAX_DURATION`);
-  // As for an MKV: text that takes too long is finished in the background, and the next play has it.
+  return picked;
+}
+
+async function prepare(videoId, profile, deps) {
+  const started = Date.now();
+  // The wait is counted from here, when play was pressed. As for an MKV: text that takes too long is
+  // finished in the background, and the next play has it.
   let timer;
-  const late = new Promise((r) => (timer = setTimeout(() => r({ srt: null, how: 'not ready yet' }), deps.subWaitMs ?? env.subWaitMs)));
-  const text = await Promise.race([norwegianSubtitles(videoId, info, profile.auto, deps), late]);
-  clearTimeout(timer);
-  const vtt = text.srt ? cuesToVtt(parseVtt(text.srt), await appleClock(info, { fetchImpl: deps.fetchImpl })) : null;
-  log[vtt ? 'info' : 'warn'](`${videoId}: played straight from Apple TV in ${picked.streams.video.size} ${picked.streams.video.codecs}, ${vtt ? `subtitles: ${text.how}` : `without subtitles (${text.how || 'none could be had'})`} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
-  return { streams: picked.streams, duration: picked.duration, vtt };
+  const late = new Promise((r) => (timer = setTimeout(() => r({ how: 'not ready yet' }), waitMs(deps))));
+  try {
+    const info = await (deps.getInfo || getAppleInfo)(videoId);
+    const subtitles = async () => {
+      const text = await norwegianSubtitles(videoId, info, profile.auto, deps);
+      return { how: text.how, vtt: text.srt ? cuesToVtt(parseVtt(text.srt), await appleClock(info, { fetchImpl: deps.fetchImpl })) : null };
+    };
+    // Together: the text is what takes long.
+    const [picked, { vtt = null, how }] = await Promise.all([pickedFrom(info, profile, deps), Promise.race([subtitles(), late])]);
+    log[vtt ? 'info' : 'warn'](`${videoId}: played straight from Apple TV in ${picked.streams.video.size} ${picked.streams.video.codecs}, ${vtt ? `subtitles: ${how}` : `without subtitles (${how || 'none could be had'})`} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+    return { streams: picked.streams, duration: picked.duration, vtt };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** { streams, duration, vtt } for a trailer; vtt is null when there is no Norwegian text (yet). */
@@ -75,8 +90,9 @@ export async function handleStream(req, res, videoId, profile, { sig, kind, alte
     res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Content-Length': Buffer.byteLength(body) });
     res.end(req.method === 'HEAD' ? undefined : body);
   };
-  const elsewhere = async () => {
-    const location = kind === 'm3u8' ? await alternative?.().catch(() => null) : null;
+  const another = async () => (kind === 'm3u8' && (await alternative?.().catch(() => null))) || null;
+  const elsewhere = async (location) => {
+    location ??= await another();
     if (!location) return false;
     log.info(`${videoId}: cannot be played now; playing another trailer of the title instead`);
     res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
@@ -86,7 +102,20 @@ export async function handleStream(req, res, videoId, profile, { sig, kind, alte
   if (isBlocked(videoId) && (await elsewhere())) return;
   let stream;
   try {
-    stream = await appleStream(videoId, profile, deps);
+    const work = appleStream(videoId, profile, deps);
+    // Done by then, with or without text, unless Apple itself is slow. Then whichever is first: this or another.
+    let timer;
+    const slow = new Promise((r) => (timer = setTimeout(r, waitMs(deps) + SLACK_MS, null)));
+    stream = await Promise.race([work, slow]).finally(() => clearTimeout(timer));
+    if (!stream) {
+      log.warn(`${videoId}: no answer from Apple TV in ${((waitMs(deps) + SLACK_MS) / 1000).toFixed(1)}s`);
+      const first = await Promise.race([work, another().then((location) => (location ? { location } : work))]);
+      if (first.location) {
+        work.catch(() => {});
+        return void (await elsewhere(first.location));
+      }
+      stream = first;
+    }
   } catch (err) {
     log.error(`${videoId}: cannot be played from Apple TV: ${err.message}`);
     forgetAppleInfo(videoId);
