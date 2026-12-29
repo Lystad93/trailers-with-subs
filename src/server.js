@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env, log, logThrottled } from './env.js';
 import { decodeConfig, encodeConfig, makeProfile, parseProfile, DEFAULTS } from './config.js';
-import { findTrailers, findAlternative, rememberTitle } from './trailers.js';
+import { findTrailers, findAlternative, foreignName, rememberTitle } from './trailers.js';
 import { initMedia, hasSubs, markUnsubtitled, sign, handlePlay } from './media.js';
 import { noSubs } from './nosubs.js';
 import { isBlocked, isBlockedForViewer } from './blocked.js';
@@ -86,6 +86,14 @@ const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'bloc
 // Apple's trailers are played from Apple, with a playlist; the rest are made into a file here.
 const endingFor = (videoId, profile, config) => (config.applestream && canStream(videoId, parseProfile(profile)) ? 'm3u8' : 'mkv');
 
+// "Trailer 3 · 4K · norsk tekst · 2:40 (Plex)": what sets a trailer apart comes first, and the length shows
+// which ones are the same.
+function titleFor(t, text, source = t.source || 'YouTube') {
+  if (t.mode === 'no') return `${t.label} — ${t.name}`;
+  const length = t.seconds && `${Math.floor(Math.round(t.seconds) / 60)}:${String(Math.round(t.seconds) % 60).padStart(2, '0')}`;
+  return `${[t.name, t.uhd && '4K', t.short && 'Short', foreignName(t.lang), text, length].filter(Boolean).join(' · ')} (${source})`;
+}
+
 export async function buildStreams(type, id, config, origin, deps = {}) {
   const trailers = await findTrailers(type, id, config, { tmdbKey: env.tmdbKey, searchBudgetMs: env.searchBudgetMs, ...deps });
   const streams = [];
@@ -96,7 +104,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
   for (const t of trailers) {
     const text = t.mode !== 'sub' ? null : t.texted ? 'ready' : textOf(t.videoId, config.auto);
     if (text === 'unknown') streams.open = true;
-    const title = `${text ? t.label.replace('norsk tekst', TEXT[text]) : t.label} — ${t.name}`;
+    const title = titleFor(t, TEXT[text]);
     const flag = (t.mode === 'no' && FLAG[t.lang]) || '🇳🇴';
     // Shown by apps that have room for them; AIOMetadata passes both on.
     const details = { description: `${title}\n${t.source || 'YouTube'}`, thumbnail: t.thumbnail || `https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg` };
@@ -115,7 +123,7 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
       ...details,
       behaviorHints: { bingeGroup: `trailers-${t.mode}`, notWebReady: true },
     });
-    if (config.yt && direct && !isDirect(t.videoId)) streams.push({ name: 'YouTube', title: `${t.label.replace(' · norsk tekst', '')} — ${t.name} (YouTube)`, ytId: t.videoId });
+    if (config.yt && direct && !isDirect(t.videoId)) streams.push({ name: 'YouTube', title: titleFor({ ...t, uhd: false }, 'uten tekst', 'direkte fra YouTube'), ytId: t.videoId });
   }
   // What was found, so the log shows which trailers a title was given.
   // One line per title with what was found; the full list at LOG_LEVEL=debug.

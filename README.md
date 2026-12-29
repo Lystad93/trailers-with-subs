@@ -417,7 +417,9 @@ remembered per video or film, not per request.
   auto-generated subtitles. The trailer still plays. The logs say which track was used. A trailer's
   name says *norsk tekst* only when its subtitles are fetched already, *norsk tekst hvis mulig* before anyone
   has asked for them, and *uten tekst* once the video is known to have no captions. AIOMetadata shows the old
-  name until it asks again.
+  name until it asks again. A title reads like *Trailer 3 · 4K · norsk tekst · 2:40 (Plex)*: the language is named only when it is
+  not English, and the length shows which trailers are the same. A trailer found in two places is listed once, in 4K when one of
+  them has it.
 - **"This video is available in United States, Canada …"** in the logs. The trailer is limited to other
   countries than the server's. The addon remembers that for three days, offers the title's other trailers
   instead, and sends a player that still has the old link to one of them. When all of them
