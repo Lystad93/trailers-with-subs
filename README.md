@@ -69,8 +69,8 @@ Add channels of your own with `CHANNELS_EXTRA` (channel ids or @handles, comma s
 
 ## Apple TV
 
-Wikidata links a title's IMDb id to its Apple TV page, and that page lists the title's trailers. The addon
-reads each trailer's playlist and looks at its subtitle tracks:
+Wikidata links IMDb ids to Apple TV pages; the addon fetches that list once a day. The page lists the title's
+trailers, and the addon reads each one's playlist and looks at its subtitle tracks:
 
 1. Norwegian (`nb` or `no`): that track goes into the MKV as it is. No translation.
 2. Only English: it is translated like YouTube's, when a translator is set up.
@@ -78,10 +78,13 @@ reads each trailer's playlist and looks at its subtitle tracks:
 
 The picture is H.264 up to 1080p with stereo AAC sound; with *Video codec* set to `vp9` or `any` and a higher
 resolution, Apple's 4K HEVC (SDR) is used. Files are larger than YouTube's: about 10 Mbit/s in 1080p, so
-around 200 MB for a trailer. Spots under 45 seconds are left out, and teasers when there is a full trailer.
+around 200 MB for a trailer. Spots under 45 seconds and featurettes are left out, and teasers when there is a full trailer.
 Apple TV needs no account, cookies or proxy. Encrypted playlists are refused. When a trailer fails, the player is sent to
-the title's next one, and that Apple trailer is not listed for an hour. When Apple or Wikidata refuses or fails
+the title's next one, and that Apple trailer is not listed for an hour. When Apple refuses or fails
 repeatedly, it is not asked for 10 minutes and YouTube is used.
+
+In practice this helps with Apple's own films and series. Of 15 titles checked in December 2026, all five Apple
+originals had Norwegian subtitles, and none of the others had any.
 
 Test it on your server, without using YouTube:
 

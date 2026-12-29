@@ -1,7 +1,9 @@
 // Trailers from Apple TV, found the way trailers-ng (github.com/skoruppa/trailers-ng) and TrailerDock
-// (github.com/mclgoerg/trailerdock) find them: Wikidata links a title's IMDb id to its Apple TV page.
+// (github.com/mclgoerg/trailerdock) find them: Wikidata links IMDb ids to Apple TV pages.
 // Apple's own productions have human-made Norwegian subtitles on their trailers. No account, cookies
 // or proxy are used, and an encrypted playlist is refused.
+import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { env, log, logThrottled } from './env.js';
 import { Memo, DiskMemo } from './memo.js';
 import { createLimiter } from './tmdb.js';
@@ -10,20 +12,20 @@ import { isBlocked } from './blocked.js';
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const TV = 'https://tv.apple.com';
-const WIKIDATA = 'https://www.wikidata.org/w/api.php';
+const WIKIDATA = 'https://query.wikidata.org/sparql';
 const MASTER_HOSTS = /^play(-edge)?\.itunes\.apple\.com$/;
 const MEDIA_HOSTS = /\.apple\.com$/;
 const TITLE_ID = /^umc\.cmc\.[a-z0-9]+$/;
 const BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const MIN_SECONDS = 45; // shorter ones are spots, like the preview at the top of a title's page
-const TEASER = /\bteaser\b/i;
+const NOT_TRAILER = /\b(featurette|interview|behind the scenes|making of|recap)\b/i;
+const LESSER = /\b(teaser|sneak peek|first look|announcement|clip)\b/i; // only when there is no full trailer
 
 /** Apple trailers are named apple-<id> where a YouTube trailer has its video id. */
 export const isApple = (videoId) => /^apple-[a-z0-9]{10,40}$/.test(videoId);
 const videoIdOf = (clipId) => clipId.replace('umc.cmc.', 'apple-');
 const clipIdOf = (videoId) => videoId.replace('apple-', 'umc.cmc.');
 
-const ids = new DiskMemo('apple-ids', { max: 20000 }); // IMDb/TMDB id → { kind, id } or null
 const lists = new DiskMemo('apple-trailers', { max: 5000 }); // title → its usable trailers
 const clips = new DiskMemo('apple-clips', { max: 10000 }); // video id → { url, title }
 const infos = new Memo({ max: 100 });
@@ -33,73 +35,101 @@ const infos = new Memo({ max: 100 });
 // lists do not wait for it.
 
 const PAUSE_MS = 10 * 60 * 1000;
-const source = (name, limits) => ({ name, limiter: createLimiter(limits), failures: 0, pausedUntil: 0 });
-const apple = source('Apple TV', { concurrency: 3, perSecond: 4 });
-const wikidata = source('Wikidata', { concurrency: 2, perSecond: 4 });
+const limiter = createLimiter({ concurrency: 3, perSecond: 4 });
+let failures = 0;
+let pausedUntil = 0;
 
-async function getText(from, url, { fetchImpl, headers, hosts }) {
+const country = () => env.viewerCountry.toLowerCase();
+
+async function getText(url, fetchImpl, hosts) {
   const { protocol, hostname } = new URL(url);
-  if (protocol !== 'https:' || (hosts && !hosts.test(hostname))) throw new Error(`unexpected address for ${from.name}: ${hostname}`);
-  return from.limiter.run(async () => {
-    if (Date.now() < from.pausedUntil) throw new Error(`${from.name} is left alone for a while`);
+  if (protocol !== 'https:' || !hosts.test(hostname)) throw new Error(`unexpected address for an Apple TV trailer: ${hostname}`);
+  return limiter.run(async () => {
+    if (Date.now() < pausedUntil) throw new Error('Apple TV: left alone for a while');
     let status = 0;
     try {
-      const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(8000) });
+      const res = await fetchImpl(url, { headers: { 'user-agent': BROWSER }, signal: AbortSignal.timeout(8000) });
       status = res.status;
       if (status !== 404 && !res.ok) throw new Error(`HTTP ${status}`);
       const text = status === 404 ? null : await res.text();
-      from.failures = 0;
+      failures = 0;
       return text;
     } catch (err) {
-      from.failures++;
-      if (status === 403 || status === 429 || from.failures >= 3) {
-        from.pausedUntil = Date.now() + PAUSE_MS;
-        from.failures = 0;
-        logThrottled(`paused-${from.name}`, HOUR, 'warn', `${from.name}: ${err.message}; not asked for 10 minutes, YouTube trailers are used meanwhile`);
+      failures++;
+      if (status === 403 || status === 429 || failures >= 3) {
+        pausedUntil = Date.now() + PAUSE_MS;
+        failures = 0;
+        logThrottled('apple-paused', HOUR, 'warn', `Apple TV: ${err.message}; not asked for 10 minutes, YouTube trailers are used meanwhile`);
       }
-      throw new Error(`${from.name}: ${err.message}`);
+      throw new Error(`Apple TV: ${err.message}`);
     }
   });
 }
 
-const page = (path, fetchImpl) => getText(apple, `${TV}/${path}`, { fetchImpl, headers: { 'user-agent': BROWSER } });
-const playlist = (url, fetchImpl, hosts = MEDIA_HOSTS) => getText(apple, url, { fetchImpl, hosts, headers: { 'user-agent': BROWSER } });
+const page = (where, fetchImpl) => getText(`${TV}/${where}`, fetchImpl, MEDIA_HOSTS);
+const playlist = (url, fetchImpl, hosts = MEDIA_HOSTS) => getText(url, fetchImpl, hosts);
 
 // ---------------------------------------------------------------------------------------------
-// From a title to its Apple TV page
+// From a title to its Apple TV page. Wikidata refuses a server that asks about one title after another,
+// so the whole list of IMDb ids with an Apple TV id is fetched at once, daily, and kept on disk.
 
-async function askWikidata(params, fetchImpl) {
-  const url = `${WIKIDATA}?${new URLSearchParams({ ...params, format: 'json', formatversion: '2' })}`;
-  const body = JSON.parse(await getText(wikidata, url, { fetchImpl, headers: { 'user-agent': 'stremio-trailer-addon/1.0' } }));
-  if (body.error) throw new Error(`Wikidata: ${body.error.code}`);
-  return body;
+const LIST_MS = DAY;
+const RETRY_MS = HOUR;
+const listFile = () => path.join(env.cacheDir, 'apple-ids.json');
+let idList = null; // { at, movie: { tt…: id }, show: { tt…: id } }
+let listJob = null;
+let retryAt = 0;
+
+async function askForList(property, fetchImpl) {
+  const query = `SELECT ?imdb ?apple WHERE { ?item wdt:${property} ?apple; wdt:P345 ?imdb. }`;
+  const res = await fetchImpl(`${WIKIDATA}?${new URLSearchParams({ query })}`, {
+    headers: { accept: 'text/csv', 'user-agent': 'stremio-trailer-addon/1.0' },
+    signal: AbortSignal.timeout(90000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const found = {};
+  for (const line of (await res.text()).split(/\r?\n/)) {
+    const [imdb, id] = line.split(',');
+    if (/^tt\d+$/.test(imdb) && TITLE_ID.test(id || '')) found[imdb] ??= id;
+  }
+  return found;
+}
+
+async function refreshList(fetchImpl) {
+  try {
+    const next = { at: Date.now(), movie: await askForList('P9586', fetchImpl), show: await askForList('P9751', fetchImpl) };
+    const [now, before] = [next, idList].map((l) => Object.keys(l?.movie || {}).length + Object.keys(l?.show || {}).length);
+    if (!now || now < before * 0.8) throw new Error(`the list is incomplete (${now} titles, ${before} before)`);
+    idList = next;
+    await fsp.mkdir(env.cacheDir, { recursive: true });
+    await fsp.writeFile(`${listFile()}.tmp`, JSON.stringify(next));
+    await fsp.rename(`${listFile()}.tmp`, listFile());
+    log.info(`Apple TV: Wikidata has the ids of ${now} titles`);
+  } catch (err) {
+    retryAt = Date.now() + RETRY_MS;
+    log.warn(`Apple TV: no new list of ids from Wikidata: ${err.message}; tried again in an hour${idList ? ', the last one is used' : ', YouTube trailers are used meanwhile'}`);
+    throw err;
+  }
+}
+
+async function loadList(fetchImpl) {
+  idList ??= await fsp.readFile(listFile(), 'utf8').then(JSON.parse).catch(() => null);
+  if (!(idList?.at > Date.now() - LIST_MS) && Date.now() >= retryAt) {
+    listJob ??= refreshList(fetchImpl).finally(() => (listJob = null));
+    if (idList) listJob.catch(() => {}); // an old list will do meanwhile
+  }
+  if (!idList && listJob) await listJob;
+  if (!idList) throw new Error('the list of Apple TV ids could not be fetched');
+  return idList;
 }
 
 /** { kind: 'movie' | 'show', id } for a title, or null when Wikidata has no Apple TV id for it. */
-export function findAppleId({ imdb, tmdbType, tmdbId, wikidataId }, fetchImpl = fetch) {
-  const tmdb = tmdbId ? `${tmdbType === 'movie' ? 'P4947' : 'P4983'}=${tmdbId}` : '';
-  return ids.wrap(imdb || tmdb, (v) => (v ? 90 : 3) * DAY, async () => {
-    const kinds = [['movie', 'P9586'], ['show', 'P9751']];
-    if (tmdbType === 'tv') kinds.reverse();
-    const idOf = async (entity) => {
-      for (const [kind, property] of kinds) {
-        const { claims } = await askWikidata({ action: 'wbgetclaims', entity, property }, fetchImpl);
-        const values = (claims?.[property] || []).filter((c) => c.rank !== 'deprecated').map((c) => c.mainsnak?.datavalue?.value);
-        const id = values.find((v) => TITLE_ID.test(v));
-        if (id) return { kind, id };
-      }
-      return null;
-    };
-    // TMDB often knows the Wikidata entry, which saves the search.
-    if (/^Q\d+$/.test(wikidataId || '')) return idOf(wikidataId);
-    const statements = [imdb && `P345=${imdb}`, tmdb].filter(Boolean).join('|');
-    const found = await askWikidata({ action: 'query', list: 'search', srsearch: `haswbstatement:${statements}`, srlimit: '3', srprop: '' }, fetchImpl);
-    for (const { title } of found.query?.search || []) {
-      const hit = await idOf(title);
-      if (hit) return hit;
-    }
-    return null;
-  });
+export async function findAppleId({ imdb, tmdbType }, fetchImpl = fetch) {
+  if (!imdb) return null;
+  const list = await loadList(fetchImpl);
+  const kinds = tmdbType === 'tv' ? ['show', 'movie'] : ['movie', 'show'];
+  const kind = kinds.find((k) => list[k][imdb]);
+  return kind ? { kind, id: list[kind][imdb] } : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -119,17 +149,18 @@ function* playables(node) {
   for (const child of Object.values(node)) yield* playables(child);
 }
 
-/** The full trailers on a title's page, in the page's order; teasers only when there is nothing else. */
+/** The full trailers on a title's page, in the page's order; teasers and the like only when there is nothing else. */
 export function trailersOnPage(html) {
   const data = pageData(html);
   const sections = Array.isArray(data) ? data : data?.data || [];
   const shelves = sections.flatMap((s) => s?.data?.shelves || []).filter((s) => /^uts\.col\.Trailers\b/.test(s?.id || ''));
   const found = new Map();
-  for (const t of playables(shelves.map((s) => s.playlistItems))) {
-    if (!found.has(t.videoId) && (t.duration === null || t.duration >= MIN_SECONDS)) found.set(t.videoId, t);
+  // A shelf with a single trailer has it in its items only.
+  for (const t of playables(shelves.map((s) => [s.playlistItems, s.items]))) {
+    if (!found.has(t.videoId) && !NOT_TRAILER.test(t.title) && (t.duration === null || t.duration >= MIN_SECONDS)) found.set(t.videoId, t);
   }
   const all = [...found.values()];
-  const full = all.filter((t) => !TEASER.test(t.title));
+  const full = all.filter((t) => !LESSER.test(t.title));
   return full.length ? full : all;
 }
 
@@ -208,28 +239,24 @@ export function pickStreams(master, { maxHeight = 1080, codec = 'h264' } = {}) {
 // The trailer list
 
 async function usableTrailers({ kind, id }, { max, translate, fetchImpl }) {
-  // A title Apple does not have in the viewer's country may still have a page in the US.
-  for (const country of new Set([env.viewerCountry.toLowerCase(), 'us'])) {
-    const out = [];
-    for (const t of trailersOnPage(await page(`${country}/${kind}/${id}`, fetchImpl)).slice(0, max + 1)) {
-      if (out.length >= max) break;
-      let master;
-      try {
-        master = parseMaster(await playlist(t.url, fetchImpl, MASTER_HOSTS), t.url);
-      } catch (err) {
-        log.debug(`${t.videoId}: ${err.message}`);
-        if (/^Apple TV:/.test(err.message)) throw err; // not answered, as opposed to not usable
-        continue;
-      }
-      const text = subtitleIn(master, NORWEGIAN) ? 'no' : subtitleIn(master, ['en']) ? 'en' : null;
-      const streams = pickStreams(master);
-      if (!streams || !(text === 'no' || (text === 'en' && translate))) continue;
-      clips.set(t.videoId, { url: t.url, title: t.title }, 30 * DAY);
-      out.push({ videoId: t.videoId, name: t.title, text, lang: base(streams.audio?.lang) || null });
+  const out = [];
+  for (const t of trailersOnPage(await page(`${country()}/${kind}/${id}`, fetchImpl)).slice(0, max + 1)) {
+    if (out.length >= max) break;
+    let master;
+    try {
+      master = parseMaster(await playlist(t.url, fetchImpl, MASTER_HOSTS), t.url);
+    } catch (err) {
+      if (/^Apple TV: /.test(err.message)) throw err; // not answered, as opposed to not usable
+      log.debug(`${t.videoId}: ${err.message}`);
+      continue;
     }
-    if (out.length) return out;
+    const text = subtitleIn(master, NORWEGIAN) ? 'no' : subtitleIn(master, ['en']) ? 'en' : null;
+    const streams = pickStreams(master);
+    if (!streams || !(text === 'no' || (text === 'en' && translate))) continue;
+    clips.set(t.videoId, { url: t.url, title: t.title }, 30 * DAY);
+    out.push({ videoId: t.videoId, name: t.title, text, lang: base(streams.audio?.lang) || null });
   }
-  return [];
+  return out;
 }
 
 /**
@@ -240,7 +267,7 @@ export async function findAppleTrailers(title, { max = 2, translate = false, fet
   const target = await findAppleId(title, fetchImpl);
   if (!target) return [];
   const key = `${env.viewerCountry}:${target.id}:${max}:${translate ? 'en' : 'no'}`;
-  const found = await lists.wrap(key, DAY, () => usableTrailers(target, { max, translate, fetchImpl }));
+  const found = await lists.wrap(key, (v) => (v.length ? 1 : 3) * DAY, () => usableTrailers(target, { max, translate, fetchImpl }));
   return found.filter((t) => !isBlocked(t.videoId));
 }
 
@@ -248,7 +275,7 @@ export async function findAppleTrailers(title, { max = 2, translate = false, fet
 // Playing one
 
 async function clipFromPage(videoId, fetchImpl) {
-  const html = await page(`${env.viewerCountry.toLowerCase()}/clip/${clipIdOf(videoId)}`, fetchImpl);
+  const html = await page(`${country()}/clip/${clipIdOf(videoId)}`, fetchImpl);
   const clip = [...playables(pageData(html))].find((p) => p.videoId === videoId);
   if (!clip) throw new Error('Apple TV no longer has this trailer');
   clips.set(videoId, { url: clip.url, title: clip.title }, 30 * DAY);
@@ -287,7 +314,7 @@ export async function pickApple(info, { maxHeight, codec, fetchImpl = fetch }) {
     '',
   ].join('\n');
   const [vcodec, acodec] = [/\b(avc|hvc|hev)/, /\bmp4a/].map((re) => video.codecs.split(',').find((c) => re.test(c)));
-  // No size is given: Apple states bitrates, and those are only near enough to guess from.
+  // No size is given: Apple states bitrates, and those are only near enough to guess 
   return { duration, master, muxed: { format_id: `apple-${video.size}`, height: video.height, vcodec, acodec, language: audio?.lang } };
 }
 
@@ -311,6 +338,8 @@ export async function fetchAppleSubtitle(info, key, { fetchImpl = fetch } = {}) 
 }
 
 export function resetAppleForTests() {
-  for (const memo of [ids, lists, clips, infos]) memo.store.clear();
-  for (const s of [apple, wikidata]) Object.assign(s, { failures: 0, pausedUntil: 0 });
+  for (const memo of [lists, clips, infos]) memo.store.clear();
+  idList = null;
+  failures = pausedUntil = retryAt = 0;
+  return fsp.rm(listFile(), { force: true });
 }

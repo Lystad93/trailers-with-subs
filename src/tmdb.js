@@ -155,7 +155,7 @@ export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
       swedishTitle: titleIn('sv'),
       year: date.slice(0, 4),
       date,
-      wikidataId: details.external_ids?.wikidata_id || null,
+      imdbId: details.external_ids?.imdb_id || null,
       originalLanguage: orig || null,
       genres: (details.genres || []).map((g) => g.id),
       videos,

@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import './tmp-cache.js';
-import { findAppleTrailers, trailersOnPage, parseMaster, pickStreams, subtitleIn, getAppleInfo, fetchAppleSubtitle, pickApple, appleSourceArgs, isApple, resetAppleForTests } from '../src/apple.js';
+import { findAppleId, findAppleTrailers, trailersOnPage, parseMaster, pickStreams, subtitleIn, getAppleInfo, fetchAppleSubtitle, pickApple, appleSourceArgs, isApple, resetAppleForTests } from '../src/apple.js';
 import { findTrailers } from '../src/trailers.js';
 import { buildVideo, initMedia } from '../src/media.js';
 import { markBlocked } from '../src/blocked.js';
@@ -46,7 +46,7 @@ function fakeWeb(routes) {
   const calls = [];
   const fetchImpl = async (url) => {
     calls.push(String(url));
-    const hit = routes.find(([part]) => decodeURIComponent(String(url)).includes(part));
+    const hit = routes.find(([part]) => decodeURIComponent(String(url)).replaceAll('+', ' ').includes(part));
     const body = hit ? hit[1] : null;
     if (typeof body === 'number') return { ok: false, status: body, text: async () => '' };
     return { ok: body !== null, status: body === null ? 404 : 200, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) };
@@ -54,18 +54,19 @@ function fakeWeb(routes) {
   return { fetchImpl, calls };
 }
 const WIKIDATA = [
-  ['haswbstatement:P345=tt11280740|P4983=95396', { query: { search: [{ title: 'Q101096725' }] } }],
-  ['property=P9751', { claims: { P9751: [{ rank: 'normal', mainsnak: { datavalue: { value: SHOW } } }] } }],
-  ['property=P9586', { claims: {} }],
-  ['list=search', { query: { search: [] } }],
+  ['wdt:P9586', 'imdb,apple\r\ntt16311594,umc.cmc.3t6dvnnr87zwd4wmvpdx5came\r\nbad,line\r\n'],
+  ['wdt:P9751', `imdb,apple\r\ntt11280740,${SHOW}\r\n`],
 ];
-const TITLE = { imdb: 'tt11280740', tmdbType: 'tv', tmdbId: 95396 };
+const TITLE = { imdb: 'tt11280740', tmdbType: 'tv' };
 
 test.beforeEach(() => resetAppleForTests());
 
 test('the page gives the full trailers, not the spot, teasers or bonus content', () => {
   assert.deepEqual(trailersOnPage(pageOf(CLIPS)).map((t) => t.videoId), ['apple-trailertwotrailer', 'apple-traileronetrailer']);
   assert.deepEqual(trailersOnPage(pageOf(CLIPS.slice(2, 4))).map((t) => t.title), ['Teaser Trailer: Season 1'], 'a teaser when there is nothing else');
+  const lone = pageOf([]).replace('"items":[],"playlistItems":[]', `"items":[{"playAction":{"contentDescriptor":{"items":[${JSON.stringify(CLIPS[0])}]}}}],"playlistItems":[]`);
+  assert.deepEqual(trailersOnPage(lone).map((t) => t.videoId), ['apple-trailertwotrailer'], 'a shelf with one trailer');
+  assert.deepEqual(trailersOnPage(pageOf([clip('sneaksneaksneak', 'Sneak Peek: Season 4', 90), clip('featurettefeat', 'Featurette 3', 90), CLIPS[4]])).map((t) => t.title), ['Daydream: Season 1']);
   assert.deepEqual(trailersOnPage('<html></html>'), []);
   assert.deepEqual(trailersOnPage(null), []);
 });
@@ -101,23 +102,38 @@ test('from IMDb id to trailers, asked once', async () => {
   assert.equal(calls.length, asked);
 });
 
-test('the Wikidata id from TMDB saves the search', async () => {
-  const { fetchImpl, calls } = fakeWeb([...WIKIDATA, ['tv.apple.com', pageOf(CLIPS)], ['playlist.m3u8', FULL]]);
-  assert.equal((await findAppleTrailers({ ...TITLE, wikidataId: 'Q101096725' }, { fetchImpl })).length, 2);
-  assert.ok(calls.every((u) => !u.includes('list=search')));
+test('the list of ids is one question for all titles, kept when Wikidata refuses', async () => {
+  const web = fakeWeb(WIKIDATA);
+  assert.deepEqual(await findAppleId({ imdb: 'tt16311594', tmdbType: 'movie' }, web.fetchImpl), { kind: 'movie', id: 'umc.cmc.3t6dvnnr87zwd4wmvpdx5came' });
+  assert.deepEqual(await findAppleId(TITLE, web.fetchImpl), { kind: 'show', id: SHOW });
+  assert.equal(await findAppleId({ imdb: 'tt0000001' }, web.fetchImpl), null);
+  assert.equal(web.calls.length, 2);
+
+  await resetAppleForTests();
+  const refused = fakeWeb([['sparql', 429]]);
+  await assert.rejects(findAppleId(TITLE, refused.fetchImpl), /429/);
+  await assert.rejects(findAppleId(TITLE, refused.fetchImpl), /could not be fetched/);
+  assert.equal(refused.calls.length, 1, 'not asked again at once');
+
+  // Yesterday's list is used at once, also when a new one cannot be had.
+  await resetAppleForTests();
+  fs.writeFileSync(path.join(process.env.CACHE_DIR, 'apple-ids.json'), JSON.stringify({ at: 1, movie: {}, show: { tt11280740: SHOW } }));
+  assert.equal((await findAppleId(TITLE, refused.fetchImpl)).id, SHOW);
+  assert.equal((await findAppleId(TITLE, refused.fetchImpl)).id, SHOW);
+  assert.equal(refused.calls.length, 2);
 });
 
 test('English subtitles count only when they can be translated; without either there is nothing', async () => {
   const web = (subs) => fakeWeb([...WIKIDATA, ['tv.apple.com', pageOf(CLIPS)], ['playlist.m3u8', masterOf(subs)]]);
   assert.deepEqual((await findAppleTrailers(TITLE, { max: 1, translate: true, ...web([sub('en')]) })).map((t) => t.text), ['en']);
   assert.deepEqual(await findAppleTrailers(TITLE, web([sub('en')])), []);
-  resetAppleForTests();
+  await resetAppleForTests();
   assert.deepEqual(await findAppleTrailers(TITLE, { translate: true, ...web([sub('sv')]) }), []);
 });
 
 test('a title Apple does not know, and a source that refuses', async () => {
   const unknown = fakeWeb(WIKIDATA);
-  assert.deepEqual(await findAppleTrailers({ imdb: 'tt0000001', tmdbType: 'movie', tmdbId: 1 }, unknown), []);
+  assert.deepEqual(await findAppleTrailers({ imdb: 'tt0000001', tmdbType: 'movie' }, unknown), []);
   assert.ok(unknown.calls.every((u) => !u.includes('tv.apple.com')));
   const refused = fakeWeb([...WIKIDATA, ['tv.apple.com', 403]]);
   await assert.rejects(findAppleTrailers(TITLE, refused), /HTTP 403/);
@@ -136,7 +152,7 @@ test('playlists are only fetched from Apple', async () => {
 const tmdb = async (url) => {
   const body = {
     '/3/find/tt11280740': { movie_results: [], tv_results: [{ id: 95396 }] },
-    '/3/tv/95396': { name: 'Severance', external_ids: { wikidata_id: 'Q101096725' }, original_name: 'Severance', original_language: 'en', first_air_date: '2022-02-17', genres: [], translations: { translations: [] }, videos: { results: ['ENtrailer01', 'ENtrailer02'].map((key) => ({ key, iso_639_1: 'en', site: 'YouTube', type: 'Trailer', name: 'Official Trailer', official: true })) } },
+    '/3/tv/95396': { name: 'Severance', external_ids: { imdb_id: 'tt11280740' }, original_name: 'Severance', original_language: 'en', first_air_date: '2022-02-17', genres: [], translations: { translations: [] }, videos: { results: ['ENtrailer01', 'ENtrailer02'].map((key) => ({ key, iso_639_1: 'en', site: 'YouTube', type: 'Trailer', name: 'Official Trailer', official: true })) } },
   }[url.pathname];
   return { ok: Boolean(body), status: body ? 200 : 404, json: async () => body };
 };
@@ -147,7 +163,7 @@ test('Apple goes before the English YouTube trailers, which fill the rest', asyn
   let asked;
   const one = async (...args) => ((asked = args), [{ videoId: 'apple-trailertwotrailer', name: 'Trailer 2', text: 'no', lang: 'en' }]);
   assert.deepEqual((await list(one)).map((t) => t.videoId), ['apple-trailertwotrailer', 'ENtrailer01']);
-  assert.deepEqual(asked, [{ imdb: 'tt11280740', wikidataId: 'Q101096725', tmdbType: 'tv', tmdbId: 95396 }, { max: 2, translate: false }]);
+  assert.deepEqual(asked, [{ imdb: 'tt11280740', tmdbType: 'tv' }, { max: 2, translate: false }]);
   assert.deepEqual((await list(async () => [])).map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);
   const failed = await list(async () => { throw new Error('HTTP 403'); });
   assert.deepEqual(failed.map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);
