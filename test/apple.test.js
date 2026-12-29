@@ -19,7 +19,7 @@ const SDH = 'public.accessibility.describes-music-and-sound,public.accessibility
 
 const clip = (id, title, duration) => ({ type: 'Preview', playable: { canonicalId: `umc.cmc.${id}`, title, duration, assets: { hlsUrl: `${HLS}?a=${id}` } } });
 const pageOf = (items) =>
-  `<html><head><meta property="og:video" content="${HLS}?a=spot"></head><body><script type="application/json" id="serialized-server-data">${JSON.stringify({
+  `<html><head><meta property="og:image" content="https://is1-ssl.mzstatic.com/a.jpg?w=1&amp;h=2"><meta property="og:video" content="${HLS}?a=spot"></head><body><script type="application/json" id="serialized-server-data">${JSON.stringify({
     data: [{ data: {} }, { data: { shelves: [{ id: 'uts.col.Episodes', items: [] }, { id: `uts.col.Trailers.${SHOW}`, items: [], playlistItems: items }, { id: `uts.col.BonusContent.${SHOW}`, playlistItems: [clip('bonusbonusbonus', 'Interview', 300)] }] } }],
   })}</script></body></html>`;
 const CLIPS = [clip('trailertwotrailer', 'Welcome Back: Season 2', 156), clip('trailertwotrailer', 'Welcome Back: Season 2', 156), clip('teaserteaserteaser', 'Teaser Trailer: Season 1', 87), clip('spotspotspotspot', 'Date Announcement', 30), clip('traileronetrailer', 'Daydream: Season 1', 162)];
@@ -93,8 +93,8 @@ test('from IMDb id to trailers, asked once', async () => {
   const { fetchImpl, calls } = fakeWeb([...WIKIDATA, [`tv.apple.com/no/show/${SHOW}`, pageOf(CLIPS)], ['playlist.m3u8', FULL]]);
   const found = await findAppleTrailers(TITLE, { fetchImpl });
   assert.deepEqual(found, [
-    { videoId: 'apple-trailertwotrailer', name: 'Welcome Back: Season 2', text: 'no', lang: 'en' },
-    { videoId: 'apple-traileronetrailer', name: 'Daydream: Season 1', text: 'no', lang: 'en' },
+    { videoId: 'apple-trailertwotrailer', name: 'Welcome Back: Season 2', text: 'no', lang: 'en', seconds: 156, thumbnail: 'https://is1-ssl.mzstatic.com/a.jpg?w=1&h=2' },
+    { videoId: 'apple-traileronetrailer', name: 'Daydream: Season 1', text: 'no', lang: 'en', seconds: 162, thumbnail: 'https://is1-ssl.mzstatic.com/a.jpg?w=1&h=2' },
   ]);
   assert.ok(found.every((t) => isApple(t.videoId)));
   const asked = calls.length;
@@ -163,7 +163,7 @@ test('Apple goes before the English YouTube trailers, which fill the rest', asyn
   let asked;
   const one = async (...args) => ((asked = args), [{ videoId: 'apple-trailertwotrailer', name: 'Trailer 2', text: 'no', lang: 'en' }]);
   assert.deepEqual((await list(one)).map((t) => t.videoId), ['apple-trailertwotrailer', 'ENtrailer01']);
-  assert.deepEqual(asked, [{ imdb: 'tt11280740', tmdbType: 'tv' }, { max: 2, translate: false }]);
+  assert.deepEqual(asked, [{ imdb: 'tt11280740', tmdbType: 'tv' }, { max: 2, translate: false, days: 7 }]);
   assert.deepEqual((await list(async () => [])).map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);
   const failed = await list(async () => { throw new Error('HTTP 403'); });
   assert.deepEqual(failed.map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);

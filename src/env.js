@@ -43,6 +43,8 @@ export const env = {
   serverCountry: (process.env.SERVER_COUNTRY || process.env.VIEWER_COUNTRY || 'NO').trim().toUpperCase(),
   // Apple TV's trailers, ahead of the English YouTube ones.
   appleTrailers: process.env.APPLE_TRAILERS !== '0',
+  // Plex's, which have no subtitles: for titles where YouTube cannot give one with text.
+  plexTrailers: process.env.PLEX_TRAILERS !== '0',
   cacheDir: path.resolve(process.env.CACHE_DIR || './data/cache'),
   cacheMaxBytes: num(process.env.CACHE_MAX_GB, 10) * 1024 ** 3,
   maxJobs: Math.max(1, num(process.env.MAX_JOBS, 2)),

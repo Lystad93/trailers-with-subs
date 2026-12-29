@@ -1,0 +1,139 @@
+// Trailers from Plex's public catalogue: 1080p MP4 files, in English and without any subtitle track.
+// The way to them (an anonymous token, match on IMDb id, the title's extras) was learned from
+// trailers-ng (github.com/skoruppa/trailers-ng, MIT). No account is used.
+import { randomUUID } from 'node:crypto';
+import { env, log, logThrottled } from './env.js';
+import { Memo, DiskMemo } from './memo.js';
+import { createLimiter } from './tmdb.js';
+import { isBlocked } from './blocked.js';
+import { isApple } from './apple.js';
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const METADATA = 'https://metadata.provider.plex.tv/library/metadata';
+const FILE_HOST = 'video.internetvideoarchive.net';
+const MIN_SECONDS = 45; // shorter ones are spots
+const MAX_SECONDS = 300;
+const NOT_TRAILER = /\b(featurette|interview|behind the scenes|making of|recap|opening look)\b/i;
+const LESSER = /\b(teaser|sneak peek|look|announcement|clip|home ent|theaters|brickified|subtitled)\b/i;
+
+/** Plex trailers are named plex-iva-<number> where a YouTube trailer has its video id: always longer than one. */
+export const isPlex = (videoId) => /^plex-iva-\d{4,12}$/.test(videoId);
+/** A trailer that does not come from YouTube. */
+export const isDirect = (videoId) => isApple(videoId) || isPlex(videoId);
+
+/**
+ * Can a trailer without a subtitle track get Norwegian text? Not until captions are made on this
+ * server (pull request 4): then this is its captionsOn().
+ */
+export const canCaption = () => false;
+
+const HEADERS = { accept: 'application/json', 'x-plex-client-identifier': randomUUID(), 'x-plex-product': 'Plex Web', 'x-plex-version': '4.141.1' };
+const PAUSE_MS = 10 * 60 * 1000;
+const limiter = createLimiter({ concurrency: 3, perSecond: 4 });
+const tokens = new Memo({ max: 1 });
+const lists = new DiskMemo('plex-trailers', { max: 5000 }); // title → its trailers
+const files = new DiskMemo('plex-files', { max: 10000 }); // video id → { url, title, seconds, height }
+let failures = 0;
+let pausedUntil = 0;
+
+async function getJson(url, fetchImpl, options = {}) {
+  return limiter.run(async () => {
+    if (Date.now() < pausedUntil) throw new Error('Plex: left alone for a while');
+    let status = 0;
+    try {
+      const res = await fetchImpl(url, { ...options, headers: { ...HEADERS, ...options.headers }, signal: AbortSignal.timeout(8000) });
+      status = res.status;
+      if (status !== 404 && !res.ok) throw new Error(`HTTP ${status}`);
+      const body = status === 404 ? null : await res.json();
+      failures = 0;
+      return body;
+    } catch (err) {
+      if (status === 401) tokens.store.clear(); // a new one is asked for next time
+      failures++;
+      if (status === 403 || status === 429 || failures >= 3) {
+        pausedUntil = Date.now() + PAUSE_MS;
+        failures = 0;
+        logThrottled('plex-paused', HOUR, 'warn', `Plex: ${err.message}; not asked for 10 minutes`);
+      }
+      throw new Error(`Plex: ${err.message}`);
+    }
+  });
+}
+
+const token = (fetchImpl) =>
+  tokens.wrap('token', 7 * DAY, async () => {
+    const body = await getJson('https://plex.tv/api/v2/users/anonymous', fetchImpl, { method: 'POST' });
+    if (typeof body?.authToken !== 'string') throw new Error('Plex: gave no token');
+    return body.authToken;
+  });
+
+async function metadata(where, fetchImpl) {
+  const body = await getJson(`${METADATA}/${where}`, fetchImpl, { headers: { 'x-plex-token': await token(fetchImpl) } });
+  return Array.isArray(body?.MediaContainer?.Metadata) ? body.MediaContainer.Metadata : [];
+}
+
+const https = (value, host) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && (!host || url.hostname === host) ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The full trailers among a title's extras, in Plex's order; teasers and the like only when there is nothing else. */
+export function trailersIn(extras) {
+  const all = [];
+  for (const extra of extras) {
+    const videoId = `plex-${extra?.ratingKey}`;
+    // The qualities listed share one address, which gives the best of them.
+    const media = [...(extra?.Media || [])].sort((a, b) => (Number(b.videoResolution) || 0) - (Number(a.videoResolution) || 0))[0];
+    const url = https(media?.url, FILE_HOST);
+    const seconds = Math.round(Number(extra?.duration) / 1000);
+    const title = String(extra?.title || '');
+    if (extra?.subtype !== 'trailer' || !isPlex(videoId) || !url || NOT_TRAILER.test(title) || !(seconds >= MIN_SECONDS && seconds <= MAX_SECONDS)) continue;
+    // "Oppenheimer (Trailer 2)", or just "Oppenheimer". What is in the brackets says what it is.
+    const kind = /\(([^()]+)\)\s*$/.exec(title)?.[1];
+    all.push({ videoId, url, title, name: kind || 'Trailer', seconds, height: Number(media.height) || 1080, thumbnail: https(extra.thumb), full: !kind || (/trailer/i.test(kind) && !LESSER.test(kind)) });
+  }
+  const full = all.filter((t) => t.full);
+  return full.length ? full : all;
+}
+
+/** The title's Plex trailers: [{ videoId, name, seconds, thumbnail }]. */
+export async function findPlexTrailers({ imdb, tmdbType }, { max = 2, days = 1, fetchImpl = fetch } = {}) {
+  if (!/^tt\d+$/.test(imdb || '')) return [];
+  const found = await lists.wrap(`${tmdbType}:${imdb}`, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
+    const [match] = await metadata(`matches?type=${tmdbType === 'tv' ? 2 : 1}&guid=imdb://${imdb}`, fetchImpl);
+    if (!/^[\w-]+$/.test(match?.ratingKey || '')) return [];
+    return trailersIn(await metadata(`${match.ratingKey}/extras`, fetchImpl)).map(({ videoId, url, title, name, seconds, height, thumbnail }) => {
+      files.set(videoId, { url, title, seconds, height }, 60 * DAY); // longer than a list or a player keeps the trailer
+      return { videoId, name, seconds, thumbnail };
+    });
+  });
+  return found.filter((t) => !isBlocked(t.videoId)).slice(0, max);
+}
+
+/** The trailer's details in the shape yt-dlp gives YouTube's. */
+export async function getPlexInfo(videoId) {
+  const file = files.get(videoId);
+  if (!file) throw new Error('this Plex trailer is not known here any more');
+  log.debug(`${videoId}: ${file.title} from Plex`);
+  return {
+    id: videoId, title: file.title, duration: file.seconds, language: 'en', plex: file.url, subtitles: {}, automatic_captions: {},
+    formats: [{ format_id: 'plex', protocol: 'https', url: file.url, vcodec: 'avc1', acodec: 'mp4a.40.2', height: file.height, language: 'en' }],
+  };
+}
+
+/** Arguments for an ffmpeg that writes the file to its output, as it is. The address leads to another that lasts 12 minutes. */
+export const plexSourceArgs = (url) => [
+  '-hide_banner', '-loglevel', 'error', '-nostdin',
+  '-reconnect', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5',
+  '-i', url, '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-f', 'matroska', '-',
+];
+
+export function resetPlexForTests() {
+  for (const memo of [tokens, lists, files]) memo.store.clear();
+  failures = pausedUntil = 0;
+}

@@ -8,6 +8,7 @@ import { decodeConfig } from './config.js';
 import { findTrailers } from './trailers.js';
 import { getInfo } from './youtube.js';
 import { isApple, getAppleInfo } from './apple.js';
+import { isPlex, getPlexInfo } from './plex.js';
 import { MAIN, routeStatus, noteRouteError, BOT_CHECK, RATE_LIMITED, botCheckHint } from './ytdlp.js';
 import { norwegianSubtitles, readSubCache } from './media.js';
 import { noSubs, noteNoSubs } from './nosubs.js';
@@ -73,6 +74,7 @@ async function fetchList(input, fetchImpl) {
 // The main route only: a round must not get the fallbacks' accounts blocked too.
 async function mainInfo(videoId) {
   if (isApple(videoId)) return getAppleInfo(videoId);
+  if (isPlex(videoId)) return getPlexInfo(videoId);
   if (!routeStatus()[MAIN].ok) throw new Error(`the main YouTube route is down (${routeStatus()[MAIN].reason})`);
   try {
     return await getInfo(videoId, { only: MAIN });

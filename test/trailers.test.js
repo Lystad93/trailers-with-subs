@@ -135,7 +135,7 @@ test('Danish, else Swedish, when there is no Norwegian trailer; Shorts only when
   const deps = { fetchImpl, channelsReady: () => true, shorts, channelTrailers: (data, opts) => (titles.push(data.danishTitle), opts.nordic ? nordic : []) };
   const out = await findTrailers('movie', 'tt7777777', normalizeConfig({ tmdb: 'k' }), deps);
   assert.deepEqual(
-    out.map((t) => [t.videoId, t.lang || t.mode, t.label]),
+    out.map((t) => [t.videoId, t.mode === 'sub' ? 'sub' : t.lang, t.label]),
     [
       ['DKtrailer01', 'da', '🇩🇰 Dansk kinotrailer'],
       ['ENnormal001', 'sub', '🇬🇧 Engelsk · norsk tekst'],

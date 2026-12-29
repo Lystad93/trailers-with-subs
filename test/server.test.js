@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.SHORTS_CHECK = '0';
+process.env.PLEX_TRAILERS = '0';
 process.env.APPLE_TRAILERS = '0'; // the tests of Apple TV hand in their own answers
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trailers-server-'));
@@ -114,6 +115,8 @@ test('stream response is what AIOMetadata expects, and links play', async () => 
   assert.equal(parsed[0].url, undefined);
   assert.equal(parsed[1].title, '🇬🇧 Engelsk · norsk tekst hvis mulig — Official Main Trailer');
   assert.match(parsed[1].url, /\/play\/n9xhJrPXop4\/sub\.1080\.h264\.soft\.a\/[\w-]{16}\.mkv\?expire=\d+$/);
+  assert.deepEqual(streams.map((s) => s.thumbnail), ['NOduneNO001', 'n9xhJrPXop4'].map((id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`));
+  assert.equal(streams[1].description, `${parsed[1].title}\nYouTube`);
   assert.ok(tmdbCalls.every((u) => u.searchParams.get('api_key') === 'server-key'));
 
   // Tampering with the profile breaks the signature.

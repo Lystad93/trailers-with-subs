@@ -9,7 +9,17 @@ import { markBlocked } from './blocked.js';
 const API = 'https://www.googleapis.com/youtube/v3/videos';
 const HOUR = 60 * 60 * 1000;
 const asked = new Memo({ max: 50000 }); // video id → true once answered
+const lengths = new Memo({ max: 50000 }); // video id → seconds
 let pausedUntil = 0;
+
+/** Seconds in YouTube's notation, "PT2M26S"; null for anything else. */
+export function secondsOf(iso) {
+  const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(iso || '');
+  return (m && Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0)) || null;
+}
+
+/** How long a YouTube video is, when the API has said so. */
+export const lengthOf = (videoId) => lengths.get(videoId) ?? null;
 
 /** Can it be watched in this country? */
 export function watchableIn(restriction, country) {
@@ -22,7 +32,7 @@ async function ask(ids, { key, viewer, server, fetchImpl }) {
   const url = new URL(API);
   url.searchParams.set('part', 'contentDetails');
   url.searchParams.set('id', ids.join(','));
-  url.searchParams.set('fields', 'items(id,contentDetails/regionRestriction)');
+  url.searchParams.set('fields', 'items(id,contentDetails(duration,regionRestriction))');
   try {
     const res = await fetchImpl(url, { headers: { 'x-goog-api-key': key, accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
     const body = await res.json().catch(() => null);
@@ -31,6 +41,8 @@ async function ask(ids, { key, viewer, server, fetchImpl }) {
     for (const id of ids) {
       asked.set(id, true, 72 * HOUR);
       const video = found.get(id);
+      const seconds = secondsOf(video?.contentDetails?.duration);
+      if (seconds) lengths.set(id, seconds, 72 * HOUR);
       const restriction = video?.contentDetails?.regionRestriction;
       for (const [country, forViewer] of [[server, false], [viewer, true]]) {
         if (!video) await markBlocked(id, 'private or removed', { viewer: forViewer });
@@ -61,5 +73,6 @@ export async function checkRegions(ids, { budgetMs = 1500, key = env.youtubeApiK
 
 export function resetRegionsForTests() {
   asked.store.clear();
+  lengths.store.clear();
   pausedUntil = 0;
 }

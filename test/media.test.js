@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.SHORTS_CHECK = '0';
+process.env.PLEX_TRAILERS = '0';
 process.env.APPLE_TRAILERS = '0'; // the tests of Apple TV hand in their own answers
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;

@@ -55,6 +55,9 @@ export function routeStatus() {
   }));
 }
 
+/** Every route to YouTube is blocked or down, so nothing can be downloaded from it now. */
+export const youtubeDown = () => routeStatus().every((r) => !r.ok);
+
 /** The route with this name ("main", "fallback 1", or just "1") → its number; -1 when there is none. */
 export function routeNumber(name) {
   return routes.findIndex((r) => r.name === name || r.name === `fallback ${name}`);
