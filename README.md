@@ -131,6 +131,13 @@ player is sent to another of the title's trailers. Apple's 4K takes no room on t
 and `CACHE_MAX_GB` limits those. Plex has nothing above 1080p. Of the 57 titles on a list of new films in December 2026,
 23 had an Apple trailer (7 in 4K).
 
+## Series
+
+A series has trailers for its seasons, listed as *Sesong 2 · Trailer · 4K · 🇳🇴 Tekst*. The newest season comes first, apart from the
+4K trailer above. When there are more trailers than fit, every season gets one before any gets a second. Recaps go last, as
+*Oppsummering*; they are rare. The seasons come from Apple TV (its own series), Plex (the three newest seasons) and TMDB's
+YouTube videos (the eight newest).
+
 ## Plex
 
 Plex's public catalogue has trailers as 1080p MP4 files, for nearly every well-known title (12 of 12 checked in

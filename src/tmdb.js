@@ -137,6 +137,22 @@ export function titleStage(data, now = Date.now()) {
 const TITLE_HOURS = { new: 3, released: 24, old: 7 * 24 };
 export const titleTtl = (data) => TITLE_HOURS[titleStage(data)] * 60 * 60 * 1000;
 
+const SEASONS = 8;
+
+// TMDB keeps the trailers of a season with that season. One request covers the newest of them.
+async function seasonVideos(tmdbId, details, key, fetchImpl) {
+  const numbers = (details.seasons || []).map((s) => s.season_number).filter((n) => n > 0).sort((a, b) => b - a).slice(0, SEASONS);
+  if (!numbers.length) return [];
+  let found = await tmdbGet(`/tv/${tmdbId}`, { language: 'en-US', append_to_response: numbers.map((n) => `season/${n}/videos`).join(','), include_video_language: VIDEO_LANGS }, key, fetchImpl).catch(() => null);
+  // If TMDB does not put them in one answer, ask for the two newest seasons.
+  if (found && !numbers.some((n) => found[`season/${n}/videos`])) {
+    const asked = numbers.slice(0, 2).map(async (n) => [`season/${n}/videos`, await tmdbGet(`/tv/${tmdbId}/season/${n}/videos`, { include_video_language: VIDEO_LANGS }, key, fetchImpl).catch(() => null)]);
+    found = Object.fromEntries(await Promise.all(asked));
+  }
+  const have = new Set((details.videos?.results || []).map((v) => v.key));
+  return numbers.flatMap((n) => (found?.[`season/${n}/videos`]?.results || []).filter((v) => !have.has(v.key)).map((v) => ({ ...v, season: n })));
+}
+
 export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
   return memo.wrap(`title:${tmdbType}:${tmdbId}`, titleTtl, async () => {
     const details = await tmdbGet(
@@ -153,6 +169,7 @@ export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
       const extra = await tmdbGet(`/${tmdbType}/${tmdbId}/videos`, { include_video_language: orig }, key, fetchImpl).catch(() => null);
       videos = videos.concat(extra?.results || []);
     }
+    if (tmdbType === 'tv') videos = videos.concat(await seasonVideos(tmdbId, details, key, fetchImpl));
     const translations = details.translations?.translations || [];
     const titleIn = (lang) => {
       const t = translations.find((x) => x.iso_639_1 === lang);

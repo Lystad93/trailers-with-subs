@@ -91,7 +91,7 @@ const endingFor = (videoId, profile, config) => (config.applestream && canStream
 function titleFor(t, text, source = t.source || 'YouTube') {
   const length = t.seconds && `${Math.floor(Math.round(t.seconds) / 60)}:${String(Math.round(t.seconds) % 60).padStart(2, '0')}`;
   if (t.mode === 'no') return `${[`${t.label} - ${t.name}`, length].filter(Boolean).join(' · ')} (${source})`;
-  return `${[t.name, t.uhd && '4K', t.short && 'Short', foreignName(t.lang), text, length].filter(Boolean).join(' · ')} (${source})`;
+  return `${[t.seasons && `Sesong ${t.seasons}`, t.name, t.uhd && '4K', t.short && 'Short', foreignName(t.lang), text, length].filter(Boolean).join(' · ')} (${source})`;
 }
 
 export async function buildStreams(type, id, config, origin, deps = {}) {

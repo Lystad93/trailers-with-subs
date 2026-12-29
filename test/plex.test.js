@@ -49,7 +49,7 @@ test('full trailers in the best quality; teasers only when there is nothing else
 test('an anonymous token, a match and the extras, asked once', async () => {
   const { fetchImpl, calls } = fakePlex();
   const found = await findPlexTrailers(TITLE, { fetchImpl });
-  assert.deepEqual(found[0], { videoId: 'plex-iva-553716', name: 'Trailer', seconds: 111, thumbnail: 'https://metadata-static.plex.tv/extras/iva/553716/a.jpg' });
+  assert.deepEqual(found[0], { videoId: 'plex-iva-553716', name: 'Trailer', season: null, recap: false, seconds: 111, thumbnail: 'https://metadata-static.plex.tv/extras/iva/553716/a.jpg' });
   assert.equal((await findPlexTrailers(TITLE, { max: 1, fetchImpl })).length, 1);
   assert.equal(calls.length, 3);
   assert.equal(calls[0].opts.method, 'POST');
@@ -89,7 +89,7 @@ const tmdb = (videos) => async (url) => {
 };
 async function list(videos, { config = {}, shorts = () => false, ...deps } = {}) {
   let asked = 0;
-  const plex = async () => (asked++, [{ videoId: 'plex-iva-553716', name: 'Trailer', seconds: 111, thumbnail: null }]);
+  const plex = async () => (asked++, [{ videoId: 'plex-iva-553716', name: 'Trailer', season: null, recap: false, seconds: 111, thumbnail: null }]);
   const out = await findTrailers('movie', `tt1000${++n}`, normalizeConfig({ search: 'off', kino: false, ...config }), { tmdbKey: 'k', fetchImpl: tmdb(videos), regions: async () => true, uploads: async () => [], shorts: async (ids) => new Map(ids.map((id) => [id, shorts(id)])), apple: null, plex, down: () => false, ...deps });
   return { ids: out.map((t) => t.videoId), asked, partial: Boolean(out.partial), out };
 }
@@ -157,4 +157,24 @@ test('what follows the film’s name tells its trailers apart, and a clip is not
   const names = (film, ...titles) => trailersIn(titles.map((t, i) => extra(i, t)), film).map((t) => t.name);
   assert.deepEqual(names('Dune: Part Two', 'Dune: Part Two', 'Dune: Part Two (Trailer 3)', 'Dune: Part Two: A Remarkable Achievement'), ['Trailer', 'Trailer 3']);
   assert.deepEqual(names('The Batman', 'The Batman', 'The Batman: The Bat and The Cat Trailer', 'The Batman: The Bat And The Cat (International Trailer)'), ['Trailer', 'The Bat and The Cat Trailer', 'The Bat And The Cat · International Trailer']);
+});
+
+test('a series has the trailers of its newest seasons, without spots and title sequences', async () => {
+  const own = [extra(55371, 'The Bear', 100), extra(55372, 'The Bear (Teaser)', 60)];
+  const five = [extra(55373, 'The Bear: Season 5', 110), extra(55374, 'The Bear: Season 5 Teaser 2', 148), extra(55375, 'The Bear: Season 5 Opening Title Sequence', 78), extra(55376, 'The Bear: Season 5 Cast Reveal', 52)];
+  const { fetchImpl, calls } = fakePlex({
+    'bear/children': [200, { MediaContainer: { Metadata: [0, 1, 3, 4, 5, 6].map((index) => ({ index, ratingKey: `s${index}` })) } }],
+    'bear/extras': [200, { MediaContainer: { Metadata: own } }],
+    's6/extras': [200, { MediaContainer: {} }],
+    's5/extras': [200, { MediaContainer: { Metadata: five } }],
+    's4/extras': [200, { MediaContainer: { Metadata: [extra(55377, 'The Bear: Season 4 Teaser', 70), extra(55378, 'One Last Service', 80)] } }],
+  });
+  const series = async (url, o) => (String(url).includes('type=2') ? { ok: true, status: 200, json: async () => ({ MediaContainer: { Metadata: [{ ratingKey: 'bear', title: 'The Bear' }] } }) } : fetchImpl(url, o));
+  const list = await findPlexTrailers({ imdb: 'tt14452776', tmdbType: 'tv' }, { max: 8, fetchImpl: series });
+  assert.deepEqual(list.map((t) => [t.season, t.name]), [[5, 'Trailer'], [4, 'Trailer'], [null, 'Trailer']], 'the only full one of season 4 names no season');
+  assert.ok(!calls.some((c) => /s[013]\/extras/.test(c.url)), 'the three newest only');
+  resetPlexForTests();
+  const broken = async (url, o) => (/children/.test(url) ? { ok: false, status: 500, json: async () => ({}) } : series(url, o));
+  const rest = await findPlexTrailers({ imdb: 'tt14452776', tmdbType: 'tv' }, { max: 8, fetchImpl: broken });
+  assert.deepEqual(rest.map((t) => t.videoId), ['plex-iva-55371'], 'the series keeps its own when the seasons fail');
 });

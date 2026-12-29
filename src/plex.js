@@ -6,6 +6,7 @@ import { env, log, logThrottled } from './env.js';
 import { Memo, DiskMemo } from './memo.js';
 import { createLimiter } from './tmdb.js';
 import { isBlocked } from './blocked.js';
+import { RECAP, seasonIn, fullPerSeason, onePerSeason } from './seasons.js';
 import { isApple } from './apple.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -14,7 +15,7 @@ const METADATA = 'https://metadata.provider.plex.tv/library/metadata';
 const FILE_HOST = 'video.internetvideoarchive.net';
 const MIN_SECONDS = 45; // shorter ones are spots
 const MAX_SECONDS = 300;
-const NOT_TRAILER = /\b(featurette|interview|behind the scenes|making of|recap|opening look)\b/i;
+const NOT_TRAILER = /\b(featurette|interview|behind the scenes|making of|opening look|title sequence|cast (?:reveal|announcement))\b/i;
 const LESSER = /\b(teaser|sneak peek|look|announcement|clip|home ent|theaters|brickified|subtitled)\b/i;
 
 /** Plex trailers are named plex-iva-<number> where a YouTube trailer has its video id: always longer than one. */
@@ -79,8 +80,11 @@ const https = (value, host) => {
   }
 };
 
-/** The full trailers among a title's extras, in Plex's order; teasers and the like only when there is nothing else. */
-export function trailersIn(extras, film = '') {
+/**
+ * The full trailers among a title's extras, in Plex's order; teasers and the like only when there is nothing else, for
+ * that season if it is a series. `season`: null = the series itself, a number = one of its seasons.
+ */
+export function trailersIn(extras, film = '', season) {
   const all = [];
   for (const extra of extras) {
     const videoId = `plex-${extra?.ratingKey}`;
@@ -93,26 +97,43 @@ export function trailersIn(extras, film = '') {
     // "Oppenheimer (Trailer 2)", just "Oppenheimer", or "The Batman: The Bat And The Cat (International Trailer)".
     // What follows the film's name says what it is.
     const bracket = /\(([^()]+)\)\s*$/.exec(title)?.[1];
-    const after = film && title.toLowerCase().startsWith(`${film.toLowerCase()}: `) ? title.slice(film.length + 2).replace(/\s*\([^()]+\)\s*$/, '').trim() : '';
+    const named = film && title.toLowerCase().startsWith(`${film.toLowerCase()}: `) ? title.slice(film.length + 2).replace(/\s*\([^()]+\)\s*$/, '').trim() : '';
+    const about = season === undefined ? { rest: named, season: null } : seasonIn(named, season);
+    const after = about.rest;
     const kind = bracket || after;
-    all.push({ videoId, url, title, name: [after, bracket].filter(Boolean).join(' · ') || 'Trailer', seconds, height: Number(media.height) || 1080, thumbnail: https(extra.thumb), full: !kind || (/trailer/i.test(kind) && !LESSER.test(kind)) });
+    all.push({ videoId, url, title, season: about.season, recap: RECAP.test(title), name: [after, bracket].filter(Boolean).join(' · ') || 'Trailer', seconds, height: Number(media.height) || 1080, thumbnail: https(extra.thumb), full: !kind || (/trailer/i.test(kind) && !LESSER.test(kind)) });
   }
-  const full = all.filter((t) => t.full);
-  return full.length ? full : all;
+  return fullPerSeason(all, (t) => t.full);
 }
 
-/** The title's Plex trailers: [{ videoId, name, seconds, thumbnail }]. */
+// A series has the trailers of its seasons with the seasons (seen on 8 series, 2026-12-29). Each costs a request, so
+// only the newest are asked about; a season that is only announced has none yet.
+const SEASONS = 3;
+
+async function seasonTrailers(show, fetchImpl) {
+  const seasons = (await metadata(`${show.ratingKey}/children`, fetchImpl)).filter((s) => s.index > 0 && /^[\w-]+$/.test(s.ratingKey || ''));
+  const newest = seasons.sort((a, b) => b.index - a.index).slice(0, SEASONS);
+  return (await Promise.all(newest.map(async (s) => trailersIn(await metadata(`${s.ratingKey}/extras`, fetchImpl), show.title, s.index)))).flat();
+}
+
+/** The title's Plex trailers: [{ videoId, name, season, recap, seconds, thumbnail }]. */
 export async function findPlexTrailers({ imdb, tmdbType }, { max = 2, days = 1, fetchImpl = fetch } = {}) {
   if (!/^tt\d+$/.test(imdb || '')) return [];
-  const found = await lists.wrap(`${tmdbType}:${imdb}:2`, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
+  const found = await lists.wrap(`${tmdbType}:${imdb}:3`, (v) => (v.incomplete ? 1 / 24 : v.length ? days : Math.max(3, days)) * DAY, async () => {
     const [match] = await metadata(`matches?type=${tmdbType === 'tv' ? 2 : 1}&guid=imdb://${imdb}`, fetchImpl);
     if (!/^[\w-]+$/.test(match?.ratingKey || '')) return [];
-    return trailersIn(await metadata(`${match.ratingKey}/extras`, fetchImpl), match.title).map(({ videoId, url, title, name, seconds, height, thumbnail }) => {
+    const own = metadata(`${match.ratingKey}/extras`, fetchImpl);
+    // Without the seasons the series still has its own trailers; the seasons are asked for again within the hour.
+    const seasons = tmdbType === 'tv' ? seasonTrailers(match, fetchImpl).catch(() => null) : [];
+    const [bySeasons, extras] = await Promise.all([seasons, own]);
+    const found = [...(bySeasons || []), ...trailersIn(extras, match.title, tmdbType === 'tv' ? null : undefined)];
+    const list = found.map(({ videoId, url, title, name, season, recap, seconds, height, thumbnail }) => {
       files.set(videoId, { url, title, seconds, height }, 60 * DAY); // longer than a list or a player keeps the trailer
-      return { videoId, name, seconds, thumbnail };
+      return { videoId, name, season, recap, seconds, thumbnail };
     });
+    return bySeasons ? list : Object.assign(list, { incomplete: true });
   });
-  return found.filter((t) => !isBlocked(t.videoId)).slice(0, max);
+  return onePerSeason(found.filter((t) => !isBlocked(t.videoId)), max).slice(0, max);
 }
 
 /** The trailer's details in the shape yt-dlp gives YouTube's. */

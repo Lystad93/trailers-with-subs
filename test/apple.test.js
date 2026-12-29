@@ -69,7 +69,9 @@ test('the page gives the full trailers, not the spot, teasers or bonus content',
   assert.deepEqual(trailersOnPage(pageOf(CLIPS.slice(2, 4))).map((t) => t.title), ['Teaser Trailer: Season 1'], 'a teaser when there is nothing else');
   const lone = pageOf([]).replace('"items":[],"playlistItems":[]', `"items":[{"playAction":{"contentDescriptor":{"items":[${JSON.stringify(CLIPS[0])}]}}}],"playlistItems":[]`);
   assert.deepEqual(trailersOnPage(lone).map((t) => t.videoId), ['apple-trailertwotrailer'], 'a shelf with one trailer');
-  assert.deepEqual(trailersOnPage(pageOf([clip('sneaksneaksneak', 'Sneak Peek: Season 4', 90), clip('featurettefeat', 'Featurette 3', 90), CLIPS[4]])).map((t) => t.title), ['Daydream: Season 1']);
+  assert.deepEqual(trailersOnPage(pageOf([clip('sneaksneaksneak', 'Sneak Peek: Season 4', 90), clip('featurettefeat', 'Featurette 3', 90), CLIPS[4]])).map((t) => t.title), ['Sneak Peek: Season 4', 'Daydream: Season 1'], 'a season with nothing else keeps it');
+  const recap = pageOf([CLIPS[0]]).replace('"title":"Interview"', '"title":"Seasons 1–4 Recap"');
+  assert.deepEqual(trailersOnPage(recap).map((t) => [t.title, t.recap]), [['Welcome Back: Season 2', false], ['Seasons 1–4 Recap', true]]);
   assert.deepEqual(trailersOnPage('<html></html>'), []);
   assert.deepEqual(trailersOnPage(null), []);
 });
@@ -200,7 +202,7 @@ test('Apple goes before the English YouTube trailers, which fill the rest', asyn
   const one = async (...args) => ((asked = args), [{ videoId: 'apple-trailertwotrailer', name: 'Trailer 2', text: 'no', lang: 'en' }]);
   assert.deepEqual((await list(one)).map((t) => t.videoId), ['apple-trailertwotrailer', 'ENtrailer01', 'ENtrailer02']);
   assert.deepEqual([asked[0].imdb, asked[0].tmdbType, asked[0].title, asked[0].year], ['tt11280740', 'tv', 'Severance', '2022']);
-  assert.deepEqual(asked.slice(1), [{ max: 4, translate: false, captions: false, days: 7 }]);
+  assert.deepEqual(asked.slice(1), [{ max: 8, translate: false, captions: false, days: 7 }]);
   assert.deepEqual((await list(async () => [])).map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);
   const failed = await list(async () => { throw new Error('HTTP 403'); });
   assert.deepEqual(failed.map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);
