@@ -135,7 +135,8 @@ and `CACHE_MAX_GB` limits those. Plex has nothing above 1080p. Of the 57 titles 
 ## Series
 
 A series has trailers for its seasons, listed as *S02 · Trailer · 4K · 🇳🇴*. The newest season comes first, apart from the
-4K trailer above. When there are more trailers than fit, every season gets one before any gets a second. Recaps go last, as
+4K trailer above. When there are more trailers than the setting allows, every season
+gets one before any gets a second. The rest of the seasons' trailers follow below, up to 16 more, with recaps last, as
 *Oppsummering*; they are rare. The seasons come from Apple TV (its own series), Plex (the five newest seasons) and TMDB's
 YouTube videos (the eight newest).
 
@@ -353,6 +354,9 @@ YTDLP_FALLBACK_1_PROXY=socks5h://warp:1080
 YTDLP_FALLBACK_1_COOKIES=/data/cookies-1.txt
 ```
 
+- Export the cookies the way yt-dlp's [guide](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) says, or YouTube
+  replaces them within hours: sign in in a private window, open `https://www.youtube.com/robots.txt` in that same tab, export, and
+  close the window at once. Never open that session again.
 - Use a different Google account for each cookie file. YouTube can block all sessions of one account at once.
 - `PROXY` can be `direct`, or left out, for the server's own address. The other arguments in `YTDLP_ARGS`
   apply to every route.

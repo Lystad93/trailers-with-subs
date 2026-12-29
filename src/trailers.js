@@ -173,6 +173,7 @@ export function withoutRepeats(list, { trusted = () => true } = {}) {
 
 const APPLE_MAX = 4; // each trailer of Apple's costs a request or two when a list is made
 const APPLE_MAX_SERIES = 8; // Apple's own series have one for each season
+const MAX_EXTRA = 16; // trailers of seasons, and recaps, below the ones that the settings limit
 const LIST_DAYS = { new: 1, released: 7, old: 30 }; // how long Apple's or Plex's answer about a title is kept
 
 /**
@@ -209,7 +210,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
         })
       : Promise.resolve([]);
   const captioned = captions() && config.auto && data.originalLanguage === 'en';
-  const askPlex = () => plex({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType }, { max: config.maxSub, days: LIST_DAYS[titleStage(data)] }).catch((err) => {
+  const askPlex = () => plex({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType }, { max: config.maxSub + (target.tmdbType === 'tv' ? MAX_EXTRA : 0), days: LIST_DAYS[titleStage(data)] }).catch((err) => {
         log.debug(`no Plex trailers for ${id}: ${err.message}`);
         return [];
       });
@@ -321,7 +322,9 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const playable4k = pool.filter((t) => t.uhd && !t.recap && shortOnes.get(t.videoId) !== true && !noSubs(t.videoId, config.auto)?.none && (isDirect(t.videoId) || !down()));
   const best = config.first === 'uhd' && config.maxSub > 0 ? playable4k.find(surely) || pool.find((t) => t.burned && !t.recap) || playable4k[0] : null;
   if (best) pool = [best, ...pool.filter((t) => t !== best)];
-  pool = onePerSeason(pool, config.maxSub, [pool[0], config.maxSub > 1 && pool.find((t) => t.uhd && !t.recap)]);
+  const recaps = pool.filter((t) => t.recap);
+  pool = onePerSeason(pool.filter((t) => !t.recap), config.maxSub, [pool[0], config.maxSub > 1 && pool.find((t) => t.uhd && !t.recap)]);
+  pool.push(...recaps);
 
   // Look for Norwegian dubs on YouTube when neither the channels nor TMDB have a Norwegian trailer.
   const searchWanted =
@@ -354,7 +357,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // Shorts (upright phone videos) are a narrow strip on a TV. They are only used when a group
   // has nothing else, and then they go last. Only the videos that could be listed are checked.
   pool = pool.filter((v) => !no.some((n) => n.videoId === v.videoId)); // a search hit may also be a TMDB video
-  const candidates = [...no.slice(0, config.maxNo + 2), ...pool.slice(0, config.maxSub + 3)];
+  const candidates = [...no.slice(0, config.maxNo + 2), ...pool.filter((t) => !t.recap).slice(0, config.maxSub + 3)];
   const answers = shortOnes;
   for (const t of [...appleTrailers, ...plexTrailers]) answers.set(t.videoId, false);
   const late = [...new Set(candidates.map((c) => c.videoId))].filter((v) => !answers.has(v));
@@ -369,8 +372,13 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   const [noNormal, noShorts] = split(no, config.maxNo);
   // Danish or Swedish only when there is no ordinary Norwegian trailer.
   const nordic = noNormal.length ? noNormal : neighbours.slice(0, config.maxNo);
-  const [sub, subShorts] = split(pool, config.maxSub);
-  const last = [...noShorts, ...subShorts];
+  const [sub, subShorts] = split(pool.filter((t) => !t.recap), config.maxSub);
+  // What else there is of a series' seasons, and recaps, goes below and does not count. Nothing waits for the Shorts
+  // check of these; it is done for the next time.
+  const more = config.maxSub > 0 ? pool.filter((t) => (t.recap || t.season) && !sub.includes(t) && !isShort(t)).sort(bySeason).slice(0, MAX_EXTRA) : [];
+  const unchecked = more.map((t) => t.videoId).filter((v) => !answers.has(v));
+  if (unchecked.length) shorts(unchecked, { budgetMs: 0 }).catch(() => {});
+  const last = [...(more.length ? [] : noShorts), ...(more.length ? [] : subShorts), ...more];
 
   // The 4K trailer goes before everything else. Once its text is ready, the Norwegian ones are not needed.
   const top = sub.filter((t) => t === best);
