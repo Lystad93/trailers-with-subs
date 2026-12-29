@@ -32,6 +32,19 @@ test('limiter keeps to its concurrency and rate', async () => {
   assert.ok(Date.now() - t0 >= 170, `took ${Date.now() - t0}ms`);
 });
 
+test('someone who waits goes ahead of the queue, and still counts towards the rate', async () => {
+  const limiter = createLimiter({ concurrency: 2, perSecond: 20 });
+  const order = [];
+  const rest = Array.from({ length: 6 }, (_, i) => limiter.run(async () => order.push(i)));
+  const t0 = Date.now();
+  await limiter.run(async () => order.push('now'), { now: true });
+  assert.ok(Date.now() - t0 < 40, `took ${Date.now() - t0}ms`);
+  await Promise.all(rest);
+  assert.ok(order.indexOf('now') <= 1, order.join());
+  // Seven starts at 20/s.
+  assert.ok(Date.now() - t0 >= 280, `took ${Date.now() - t0}ms`);
+});
+
 test('a 429 pauses everyone, then the request is retried', async () => {
   const limiter = createLimiter({ concurrency: 4, perSecond: 1000 });
   let calls = 0;

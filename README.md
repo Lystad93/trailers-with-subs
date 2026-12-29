@@ -96,8 +96,9 @@ originals had Norwegian subtitles, and none of the others had any.
 **Nothing is downloaded to the server.** The link is a small HLS playlist (`/play/….m3u8`) that names one picture and
 one sound at Apple, and Norwegian subtitles that the addon serves itself, so they are the only choice and come on by
 default. The player fetches the video from Apple: about 10 Mbit/s in 1080p and 20 Mbit/s in 4K, without filling the
-server's disk or using its bandwidth. If the subtitles are not ready within `SUB_WAIT_MS`, the trailer starts without
-them and the next play has them. Tried in the AIOStreams apps for Android TV and macOS; other players are not tested. Turn
+server's disk or using its bandwidth. If the subtitles are not ready within `SUB_WAIT_MS`, counted from
+when play is pressed, the trailer starts without them and the next play has them. A play goes ahead of the
+lookups for the trailer lists, and when Apple does not answer in that time, another trailer of the title is played. Tried in the AIOStreams apps for Android TV and macOS; other players are not tested. Turn
 *Play Apple TV trailers straight from Apple* off, or choose burned-in subtitles, to get an MKV from the server instead
 (around 200 MB for a trailer in 1080p, 400 MB in 4K).
 
