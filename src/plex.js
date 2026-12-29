@@ -80,7 +80,7 @@ const https = (value, host) => {
 };
 
 /** The full trailers among a title's extras, in Plex's order; teasers and the like only when there is nothing else. */
-export function trailersIn(extras) {
+export function trailersIn(extras, film = '') {
   const all = [];
   for (const extra of extras) {
     const videoId = `plex-${extra?.ratingKey}`;
@@ -90,9 +90,12 @@ export function trailersIn(extras) {
     const seconds = Math.round(Number(extra?.duration) / 1000);
     const title = String(extra?.title || '');
     if (extra?.subtype !== 'trailer' || !isPlex(videoId) || !url || NOT_TRAILER.test(title) || !(seconds >= MIN_SECONDS && seconds <= MAX_SECONDS)) continue;
-    // "Oppenheimer (Trailer 2)", or just "Oppenheimer". What is in the brackets says what it is.
-    const kind = /\(([^()]+)\)\s*$/.exec(title)?.[1];
-    all.push({ videoId, url, title, name: kind || 'Trailer', seconds, height: Number(media.height) || 1080, thumbnail: https(extra.thumb), full: !kind || (/trailer/i.test(kind) && !LESSER.test(kind)) });
+    // "Oppenheimer (Trailer 2)", just "Oppenheimer", or "The Batman: The Bat And The Cat (International Trailer)".
+    // What follows the film's name says what it is.
+    const bracket = /\(([^()]+)\)\s*$/.exec(title)?.[1];
+    const after = film && title.toLowerCase().startsWith(`${film.toLowerCase()}: `) ? title.slice(film.length + 2).replace(/\s*\([^()]+\)\s*$/, '').trim() : '';
+    const kind = bracket || after;
+    all.push({ videoId, url, title, name: [after, bracket].filter(Boolean).join(' · ') || 'Trailer', seconds, height: Number(media.height) || 1080, thumbnail: https(extra.thumb), full: !kind || (/trailer/i.test(kind) && !LESSER.test(kind)) });
   }
   const full = all.filter((t) => t.full);
   return full.length ? full : all;
@@ -101,10 +104,10 @@ export function trailersIn(extras) {
 /** The title's Plex trailers: [{ videoId, name, seconds, thumbnail }]. */
 export async function findPlexTrailers({ imdb, tmdbType }, { max = 2, days = 1, fetchImpl = fetch } = {}) {
   if (!/^tt\d+$/.test(imdb || '')) return [];
-  const found = await lists.wrap(`${tmdbType}:${imdb}`, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
+  const found = await lists.wrap(`${tmdbType}:${imdb}:2`, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
     const [match] = await metadata(`matches?type=${tmdbType === 'tv' ? 2 : 1}&guid=imdb://${imdb}`, fetchImpl);
     if (!/^[\w-]+$/.test(match?.ratingKey || '')) return [];
-    return trailersIn(await metadata(`${match.ratingKey}/extras`, fetchImpl)).map(({ videoId, url, title, name, seconds, height, thumbnail }) => {
+    return trailersIn(await metadata(`${match.ratingKey}/extras`, fetchImpl), match.title).map(({ videoId, url, title, name, seconds, height, thumbnail }) => {
       files.set(videoId, { url, title, seconds, height }, 60 * DAY); // longer than a list or a player keeps the trailer
       return { videoId, name, seconds, thumbnail };
     });

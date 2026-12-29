@@ -151,3 +151,10 @@ test('builds an MKV from the file behind a redirect', { skip: spawnSync('ffmpeg'
   assert.deepEqual(streams.map((s) => s.codec_name), ['h264', 'aac']);
   await assert.rejects(getPlexInfo('plex-iva-999999'), /not known here/);
 });
+
+test('what follows the film’s name tells its trailers apart, and a clip is not taken for a trailer', () => {
+  const extra = (n, title) => ({ ratingKey: `iva-${10000 + n}`, subtype: 'trailer', title, duration: 100000 + n * 5000, Media: [{ url: `https://video.internetvideoarchive.net/${n}`, videoResolution: '1080', height: 1080 }] });
+  const names = (film, ...titles) => trailersIn(titles.map((t, i) => extra(i, t)), film).map((t) => t.name);
+  assert.deepEqual(names('Dune: Part Two', 'Dune: Part Two', 'Dune: Part Two (Trailer 3)', 'Dune: Part Two: A Remarkable Achievement'), ['Trailer', 'Trailer 3']);
+  assert.deepEqual(names('The Batman', 'The Batman', 'The Batman: The Bat and The Cat Trailer', 'The Batman: The Bat And The Cat (International Trailer)'), ['Trailer', 'The Bat and The Cat Trailer', 'The Bat And The Cat · International Trailer']);
+});
