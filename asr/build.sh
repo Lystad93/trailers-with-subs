@@ -27,9 +27,11 @@ whisper)
   arch=""
   [ "$(uname -m)" = aarch64 ] && arch="-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16"
   cmake -S /src/whisper.cpp -B /src/whisper-build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF $arch \
-    -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF > /dev/null
-  cmake --build /src/whisper-build -j 2 --target whisper-cli
-  cp /src/whisper-build/bin/whisper-cli $OUT/bin/
+    -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF > /dev/null
+  cmake --build /src/whisper-build -j 2 --target whisper
+  B=/src/whisper-build
+  g++ -O2 -std=c++17 -I/src/whisper.cpp/include -I/src/whisper.cpp/ggml/include /src/whisper-words.cpp -o $OUT/bin/whisper-words \
+    $B/src/libwhisper.a $B/ggml/src/libggml.a $B/ggml/src/libggml-cpu.a $B/ggml/src/libggml-base.a -fopenmp -lpthread -ldl -lm
   fetch $OUT/models/ggml-small.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin
   echo "db8a495a91d927739e50b3fc1cc4c6b8f6c2d022  $OUT/models/ggml-small.en.bin" | sha1sum -c -
   # The voice detector whisper.cpp keeps for its own tests is the real one.

@@ -136,6 +136,7 @@ show('  replaced / missed / added', (x) => `${x.substituted}/${x.missed}/${x.add
 show('Words where no caption is near', (x) => String(x.invented));
 show('Timing error, median (s)', (x) => x.timingMedian.toFixed(2));
 show('Timing error, 9 of 10 within (s)', (x) => x.timing90.toFixed(2));
+show('  usually late (+) or early (-) by', (x) => `${x.timingBias > 0 ? '+' : ''}${x.timingBias.toFixed(2)}`);
 show('Seconds per trailer, average', (x) => x.seconds.toFixed(1));
 show('Seconds per trailer, slowest', (x) => x.secondsMax.toFixed(1));
 show('Memory, most (MB)', (x) => x.memoryMb.toFixed(0));

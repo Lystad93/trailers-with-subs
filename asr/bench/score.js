@@ -91,6 +91,7 @@ export function total(rows) {
     added: sum('added'),
     invented: sum('invented'),
     timingMedian: quantile(abs, 0.5) / 1000,
+    timingBias: quantile(offsets, 0.5) / 1000,
     timing90: quantile(abs, 0.9) / 1000,
     seconds: sum('seconds') / rows.length,
     secondsMax: Math.max(...rows.map((r) => r.seconds)),

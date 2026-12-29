@@ -3,6 +3,7 @@ FROM rust:1-slim-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake g++ make curl ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY asr/build.sh /build.sh
 COPY asr/tinyasr-cli /src/tinyasr-cli
+COPY asr/whisper-words.cpp /src/
 RUN sh /build.sh tinyasr
 RUN sh /build.sh whisper
 

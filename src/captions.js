@@ -10,26 +10,18 @@ import { env, log } from './env.js';
 const bin = (name) => path.join(env.asrDir, 'bin', name);
 const model = (name) => path.join(env.asrDir, 'models', name);
 
-// audio: 16 kHz mono; read() gives words as [{ text, start, end }], times in milliseconds.
+// Each takes 16 kHz mono 32-bit float audio on stdin; read() gives [{ text, start, end }] in milliseconds.
+const words = (stdout, ms) => JSON.parse(stdout).map((w) => ({ text: w.text.trim(), start: Math.round(w.start * ms), end: Math.round(w.end * ms) }));
 export const ENGINES = {
   tinyasr: {
     name: 'TinyASR',
-    audio: ['-f', 'f32le'],
     command: () => [bin('tinyasr-cli'), model('en-ru-uk.tzf'), model('silero_vad.onnx'), 'en', String(env.asrThreads)],
-    stdin: true,
-    read: async (_file, stdout) => JSON.parse(stdout).map((w) => ({ text: w.text.trim(), start: Math.round(w.start * 1000), end: Math.round(w.end * 1000) })),
+    read: (stdout) => words(stdout, 1000),
   },
   whisper: {
     name: 'Whisper small.en',
-    audio: ['-f', 'wav'],
-    // -ml 1 -sow: one word per line, which is how whisper.cpp gives the time of each word.
-    // -mc 0: no text carried over between windows, or one mistake can repeat itself to the end.
-    command: (file) => [
-      bin('whisper-cli'), '-m', model('ggml-small.en.bin'), '-l', 'en', '-t', String(env.asrThreads),
-      '--vad', '-vm', model('ggml-silero-v6.2.0.bin'), '-ml', '1', '-sow', '-mc', '0', '-sns', '-np', '-nt', '-oj', '-of', file, '-f', file,
-    ],
-    read: async (file) =>
-      (JSON.parse(await fsp.readFile(`${file}.json`, 'utf8')).transcription || []).map((s) => ({ text: s.text.trim(), start: s.offsets.from, end: s.offsets.to })),
+    command: () => [bin('whisper-words'), model('ggml-small.en.bin'), model('ggml-silero-v6.2.0.bin'), String(env.asrThreads)],
+    read: (stdout) => words(stdout, 1),
   },
 };
 
@@ -64,12 +56,12 @@ export async function transcribe(source, dir, { engine = env.asrEngine, wrap = [
   const e = ENGINES[engine];
   if (!e) throw new Error(`no speech recognition engine "${engine}"`);
   const audio = path.join(dir, `speech-${engine}`);
-  await run(env.ffmpeg, ['-v', 'error', '-nostdin', '-y', '-i', source, '-map', '0:a:0', '-ac', '1', '-ar', '16000', ...e.audio, audio], { timeoutMs: 120000 });
-  const input = e.stdin ? await fsp.open(audio).then((h) => h.createReadStream()) : null;
-  const [command, ...args] = [...wrap, ...e.command(audio)];
-  const { stdout, stderr } = await run(command, args, { input, timeoutMs: env.asrTimeoutMs });
-  const words = (await e.read(audio, stdout)).filter((w) => w.text && !/^[[(♪*]/.test(w.text));
-  return { words, stderr };
+  await run(env.ffmpeg, ['-v', 'error', '-nostdin', '-y', '-i', source, '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-f', 'f32le', audio], { timeoutMs: 120000 });
+  const input = await fsp.open(audio).then((h) => h.createReadStream());
+  const [command, ...args] = [...wrap, ...e.command()];
+  const { stdout } = await run(command, args, { input, timeoutMs: env.asrTimeoutMs });
+  const heard = e.read(stdout).filter((w) => w.text && !/^[[(♪*]/.test(w.text));
+  return { words: heard };
 }
 
 const MAX_CHARS = 84; // two lines
