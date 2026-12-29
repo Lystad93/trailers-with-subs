@@ -1,11 +1,13 @@
-import { resolveTmdb, getTitleData } from './tmdb.js';
+import { resolveTmdb, getTitleData, parseStremioId } from './tmdb.js';
 import { searchYoutube, SearchSkipped, YT_ID } from './youtube.js';
-import { log, logThrottled } from './env.js';
+import { env, log, logThrottled } from './env.js';
 import { findChannelTrailers, indexReady, normalizeTitle } from './channels.js';
 import { findShorts } from './shorts.js';
 import { isBlocked, isBlockedForViewer } from './blocked.js';
 import { checkRegions } from './regions.js';
 import { noSubs } from './nosubs.js';
+import { findAppleTrailers } from './apple.js';
+import { translatorName } from './translate.js';
 
 export { normalizeTitle };
 
@@ -106,7 +108,7 @@ const NORDIC = {
 };
 const SHORT_HINT = /\b(vertical|shorts?)\b|#shorts/i;
 
-export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, shortsBudgetMs = 2000, deadline = Infinity, search = searchDubs, uploads = searchUploads, regions = checkRegions, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts } = {}) {
+export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, shortsBudgetMs = 2000, deadline = Infinity, search = searchDubs, uploads = searchUploads, regions = checkRegions, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts, apple = env.appleTrailers ? findAppleTrailers : null } = {}) {
   // Time left before the answer must go out. The YouTube search and the Shorts check wait at
   // most this long; whatever they have not answered by then finishes in the background.
   const left = (ms) => Math.max(0, Math.min(ms, deadline - Date.now()));
@@ -117,6 +119,14 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   if (!data) return [];
 
   let partial = false;
+  // Apple TV is asked while the rest is looked up. Not for a Norwegian film, which needs no subtitles.
+  const appleJob =
+    apple && config.sub && config.maxSub > 0 && !NO_LANGS.has(data.originalLanguage)
+      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType }, { max: config.maxSub, translate: config.auto && Boolean(translatorName()) }).catch((err) => {
+          log.debug(`no Apple TV trailers for ${id}: ${err.message}`);
+          return [];
+        })
+      : Promise.resolve([]);
   // Which of TMDB's videos can be watched here, when there is a key to ask with.
   if (!(await regions(rankVideos(data.videos).slice(0, 20).map((v) => v.key), { budgetMs: left(1500) }))) partial = true;
   // A Norwegian trailer needs nothing added, so it can come from YouTube directly or through the
@@ -162,9 +172,20 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
       .map((v) => ({ videoId: v.key, mode: 'sub', label: subLabel(v.iso_639_1 ?? 'null'), name: v.name || 'Trailer' }));
   }
 
+  // Start the Shorts check for what is already known while Apple TV and the YouTube search are waited for.
+  const early = [...new Set([...no.slice(0, config.maxNo + 2), ...pool.slice(0, config.maxSub + 3)].map((c) => c.videoId))];
+  const earlyAnswers = early.length ? shorts(early, { budgetMs: left(shortsBudgetMs) }) : Promise.resolve(new Map());
+
+  // Apple's trailers go before YouTube's: their subtitles are made by people, often in Norwegian too.
+  let appleTimer;
+  const fromApple = await Promise.race([appleJob, new Promise((r) => (appleTimer = setTimeout(() => r(null), left(2500))))]);
+  clearTimeout(appleTimer);
+  if (!fromApple) partial = true; // it finishes in the background
+  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', texted: t.text === 'no', label: subLabel(t.lang || 'null'), name: `${t.name} (Apple TV)` }));
+
   // Every trailer is blocked here: look for another upload of it. This is rare, so it is done even
   // when the search for Norwegian dubs is off.
-  if (config.sub && !norwegianFilm && !pool.length && (data.videos || []).some((v) => isBlocked(v?.key))) {
+  if (config.sub && !norwegianFilm && !pool.length && !appleTrailers.length && (data.videos || []).some((v) => isBlocked(v?.key))) {
     const job = uploads(data).catch((err) => {
       log.debug(`no search for another upload for ${id}: ${err.message}`);
       return null;
@@ -177,9 +198,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     pool = (found || []).filter((r) => !isBlocked(r.id)).map((r) => ({ videoId: r.id, mode: 'sub', label: subLabel('en'), name: r.title }));
   }
 
-  // Start the Shorts check for what is already known while the YouTube search runs.
-  const early = [...new Set([...no.slice(0, config.maxNo + 2), ...pool.slice(0, config.maxSub + 3)].map((c) => c.videoId))];
-  const earlyAnswers = early.length ? shorts(early, { budgetMs: left(shortsBudgetMs) }) : Promise.resolve(new Map());
+  pool = [...appleTrailers, ...pool];
 
   // Look for Norwegian dubs on YouTube when neither the channels nor TMDB have a Norwegian trailer.
   const searchWanted =
@@ -212,6 +231,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   pool = pool.filter((v) => !no.some((n) => n.videoId === v.videoId)); // a search hit may also be a TMDB video
   const candidates = [...no.slice(0, config.maxNo + 2), ...pool.slice(0, config.maxSub + 3)];
   const answers = new Map(await earlyAnswers);
+  for (const t of appleTrailers) answers.set(t.videoId, false);
   const late = [...new Set(candidates.map((c) => c.videoId))].filter((v) => !answers.has(v));
   if (late.length) for (const [v, a] of await shorts(late, { budgetMs: left(shortsBudgetMs) })) answers.set(v, a);
   const isShort = (t) => answers.get(t.videoId) === true || (answers.get(t.videoId) !== false && SHORT_HINT.test(t.name));

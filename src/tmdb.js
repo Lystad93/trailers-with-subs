@@ -125,7 +125,7 @@ export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
   return memo.wrap(`title:${tmdbType}:${tmdbId}`, titleTtl, async () => {
     const details = await tmdbGet(
       `/${tmdbType}/${tmdbId}`,
-      { language: 'en-US', append_to_response: 'videos,translations', include_video_language: VIDEO_LANGS },
+      { language: 'en-US', append_to_response: 'videos,translations,external_ids', include_video_language: VIDEO_LANGS },
       key,
       fetchImpl
     );
@@ -155,6 +155,7 @@ export async function getTitleData(tmdbType, tmdbId, key, fetchImpl) {
       swedishTitle: titleIn('sv'),
       year: date.slice(0, 4),
       date,
+      imdbId: details.external_ids?.imdb_id || null,
       originalLanguage: orig || null,
       genres: (details.genres || []).map((g) => g.id),
       videos,

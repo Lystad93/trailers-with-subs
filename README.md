@@ -17,7 +17,11 @@ A self-hosted trailer addon for [AIOMetadata](https://github.com/cedya77/aiometa
      when one is set up (recommended, see `GEMINI_API_KEY`), otherwise YouTube's own translation
   3. The auto-generated captions, translated the same way (can be turned off)
 
-Every trailer is fetched in the **best quality YouTube has**: separate video and audio streams up to
+- **Apple TV trailers**, tried before the English YouTube ones. Apple's own films and series have
+  human-made Norwegian subtitles on their trailers, so nothing has to be translated. See
+  [Apple TV](#apple-tv).
+
+YouTube trailers are fetched in the **best quality YouTube has**: separate video and audio streams up to
 4K, not the 360p combined file.
 
 ## Why the subtitles are inside the video
@@ -63,10 +67,38 @@ Danish if there is one, otherwise Swedish. Trailers with Danish or Swedish voice
 
 Add channels of your own with `CHANNELS_EXTRA` (channel ids or @handles, comma separated).
 
+## Apple TV
+
+Wikidata links IMDb ids to Apple TV pages; the addon fetches that list once a day. The page lists the title's
+trailers, and the addon reads each one's playlist and looks at its subtitle tracks:
+
+1. Norwegian (`nb` or `no`): that track goes into the MKV as it is. No translation.
+2. Only English: it is translated like YouTube's, when a translator is set up.
+3. Neither: the title uses YouTube as before.
+
+The picture is H.264 up to 1080p with stereo AAC sound; with *Video codec* set to `vp9` or `any` and a higher
+resolution, Apple's 4K HEVC (SDR) is used. Files are larger than YouTube's: about 10 Mbit/s in 1080p, so
+around 200 MB for a trailer. Spots under 45 seconds and featurettes are left out, and teasers when there is a full trailer.
+Apple TV needs no account, cookies or proxy. Encrypted playlists are refused. When a trailer fails, the player is sent to
+the title's next one, and that Apple trailer is not listed for an hour. When Apple refuses or fails
+repeatedly, it is not asked for 10 minutes and YouTube is used.
+
+In practice this helps with Apple's own films and series. Of 15 titles checked in December 2026, all five Apple
+originals had Norwegian subtitles, and none of the others had any.
+
+Test it on your server, without using YouTube:
+
+```bash
+docker exec -u node trailers-with-subs node src/selftest.js tt11280740
+```
+
+Turn it off with `APPLE_TRAILERS=0`. The way to the trailers was learned from
+[trailers-ng](https://github.com/skoruppa/trailers-ng) and [TrailerDock](https://github.com/mclgoerg/trailerdock) (both MIT).
+
 ## The order, and YouTube Shorts
 
 1. Norwegian trailers; if there are none, Danish; if there are none, Swedish
-2. English (or original-language) trailers with Norwegian subtitles
+2. English (or original-language) trailers with Norwegian subtitles: Apple TV's first, then YouTube's
 3. Shorts, only for a group that has nothing else
 
 TMDB lists YouTube Shorts (upright phone videos) among a film's trailers. On a TV they are a narrow
@@ -153,6 +185,7 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 | `TMDB_API_KEY` | – | v3 key or v4 read token |
 | `YOUTUBE_API_KEY` | – | Free Google Cloud key with *YouTube Data API v3* enabled. Lets the addon see which countries a trailer can be watched in before it is offered; one request covers all of a title's trailers |
 | `VIEWER_COUNTRY` / `SERVER_COUNTRY` | `NO` / same as the viewer's | For the check above: direct YouTube links must work in the first, trailers the addon downloads in the second (two-letter codes). The server's country is where its main route to YouTube comes out: `curl -s https://www.cloudflare.com/cdn-cgi/trace` shows it as `loc=` |
+| `APPLE_TRAILERS` | `1` | `0` = do not look for trailers on [Apple TV](#apple-tv) |
 | `CACHE_DIR` | `/data/cache` | Finished trailers |
 | `CACHE_MAX_GB` | `10` | Least recently watched files are removed first |
 | `MAX_JOBS` | `2` | Trailers prepared at the same time |
