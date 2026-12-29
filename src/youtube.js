@@ -115,7 +115,8 @@ const isAac = (f) => String(f.acodec || '').startsWith('mp4a');
 /**
  * Picks the best video and audio formats for the profile.
  * - codec 'h264': H.264 only (falls back to anything if a video has no H.264)
- * - codec 'any':  best resolution, VP9 > AV1 > H.264 at equal resolution
+ * - codec 'any':  best resolution in VP9 or H.264; AV1 only when that is less than 1080p. The NVIDIA Shield cannot
+ *   decode AV1 in hardware, and a trailer that plays well matters more than 4K
  * - burn: the picture is re-encoded, so prefer what decodes fast (AV1 last)
  * - audioLang: preferred audio language (YouTube multi-language audio), else the original track
  */
@@ -138,6 +139,11 @@ export function pickFormats(info, { maxHeight = 1080, codec = 'h264', burn = fal
     // For players without an AV1 decoder (NVIDIA Shield, older TVs): VP9 up to 4K, else H.264.
     const noAv1 = videos.filter((f) => codecFamily(f.vcodec) !== 'av1');
     if (noAv1.length) videos = noAv1;
+  }
+  if (codec === 'any') {
+    const best = Math.max(0, ...videos.map((f) => f.height));
+    const noAv1 = videos.filter((f) => codecFamily(f.vcodec) !== 'av1');
+    if (noAv1.some((f) => f.height >= Math.min(1080, best))) videos = noAv1;
   }
   const codecRank = burn ? { h264: 3, vp9: 2, av1: 1 } : codec === 'any' || codec === 'vp9' ? { vp9: 3, av1: 2, h264: 1 } : { h264: 3, vp9: 2, av1: 1 };
   const sdr = (f) => (!f.dynamic_range || f.dynamic_range === 'SDR' ? 1 : 0);

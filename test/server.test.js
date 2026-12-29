@@ -111,16 +111,15 @@ test('stream response is what AIOMetadata expects, and links play', async () => 
   assert.ok(parsed.every(Boolean));
   assert.equal(parsed[0].title, '🇳🇴 Trailer - Dune (YouTube)');
   // A Norwegian trailer needs nothing added: the player fetches it from YouTube itself.
-  assert.equal(parsed[0].ytId, 'NOduneNO001');
-  assert.equal(parsed[0].url, undefined);
+  assert.match(parsed[0].url, /^https:\/\/www\.youtube\.com:443\/watch\?v=NOduneNO001&expire=\d+$/);
   assert.equal(parsed[1].title, 'Main Trailer · 🇳🇴 Tekst hvis mulig (YouTube)');
-  assert.match(parsed[1].url, /\/play\/n9xhJrPXop4\/sub\.1080\.h264\.soft\.a\/[\w-]{16}\.mkv\?expire=\d+$/);
+  assert.match(parsed[1].url, /\/play\/n9xhJrPXop4\/sub\.2160\.any\.soft\.a\/[\w-]{16}\.mkv\?expire=\d+$/);
   assert.deepEqual(streams.map((s) => s.thumbnail), ['NOduneNO001', 'n9xhJrPXop4'].map((id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`));
   assert.equal(streams[1].description, `${parsed[1].title}\nYouTube`);
   assert.ok(tmdbCalls.every((u) => u.searchParams.get('api_key') === 'server-key'));
 
   // Tampering with the profile breaks the signature.
-  const forged = parsed[1].url.replace('sub.1080.h264.soft.a', 'sub.2160.any.soft.a');
+  const forged = parsed[1].url.replace('sub.2160.any.soft.a', 'sub.1080.h264.soft.a');
   assert.equal((await fetch(forged)).status, 403);
 });
 
@@ -207,7 +206,7 @@ test('a Norwegian trailer comes from YouTube or through the addon, whichever wor
   const { markBlocked } = await import('../src/blocked.js');
   const { buildStreams } = await import('../src/server.js');
   const { normalizeConfig } = await import('../src/config.js');
-  const first = async (settings) => (await buildStreams('movie', 'tt1160419', normalizeConfig(settings), base))[0];
+  const first = async (settings) => (await buildStreams('movie', 'tt1160419', normalizeConfig({ ytorder: false, ...settings }), base))[0];
   assert.equal((await first({})).ytId, 'NOduneNO001');
   assert.match((await first({ ytno: false })).url, /NOduneNO001/);
   // How AIOStreams 2.39.4 tells YouTube links from others, and how it then finds the video.

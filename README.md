@@ -118,7 +118,7 @@ Turn it off with `APPLE_TRAILERS=0`. The way to the trailers was learned from
 
 ## 4K
 
-Set *Max resolution* to 2160 and *Video codec* to `vp9` or `any`. With *Show first* at its default, a title's trailers are then
+On by default: it needs *Max resolution* 2160 and *Video codec* `vp9` or `any`. With *Show first* at its default, a title's trailers are then
 listed like this:
 
 1. One 4K trailer that gets Norwegian subtitles, from Apple TV, else YouTube.
@@ -227,17 +227,17 @@ TMDB_API_KEY=… BASE_URL=http://192.168.1.10:7000 npm start
 |---|---|---|
 | Norwegian trailers | on | Norwegian cinema trailers and dubbed trailers |
 | Play Norwegian trailers straight from YouTube | on | They go out as YouTube ids, so the app fetches them itself and nothing is downloaded; they also work in Nuvio. Off = the server fetches them in the best quality |
-| Keep their place in the list (AIOStreams only) | off | AIOStreams moves YouTube links below all other trailers. On = they are written as `https://www.youtube.com:443/…`, which it leaves in place. Other apps may not play them |
+| Keep their place in the list (AIOStreams only) | on | AIOStreams moves YouTube links below all other trailers. On = they are written as `https://www.youtube.com:443/…`, which it leaves in place. Other apps may not play them: turn it off for those, such as Nuvio |
 | Use Norwegian distributors' and cinemas' YouTube channels | on | Off = only the Norwegian trailers TMDB lists |
 | Danish or Swedish cinema trailers when there is no Norwegian one | on | Danish first, then Swedish |
 | English trailers with Norwegian subtitles | on | |
-| Max per group | 2 / 2 | |
+| Max per group | 8 / 8 | At most 4 of the subtitled ones are from Apple TV |
 | Show first | 4K with Norwegian subtitles | What comes first: a 4K trailer that gets Norwegian subtitles, then Norwegian trailers (`uhd`); Norwegian trailers (`no`); or subtitled ones (`sub`). The first trailer is what the *Trailer* button plays. See [4K](#4k) |
 | Find Norwegian dubs on YouTube | animation & family | `off`, `family` or `all`. Only used when no Norwegian trailer is known. Searches are rate-limited and cached for 7 days |
 | How subtitles are shown | subtitle track | `soft` (a subtitle track, no re-encoding) or `burn` (burned into the picture, slow) |
 | Allow YouTube's translated / auto subtitles | on | Off = only Norwegian subtitles made by a person |
-| Max resolution | 1080 | 480 to 2160 |
-| Video codec | H.264 | `h264` plays everywhere (YouTube has it up to 1080p); `vp9` = VP9 up to 4K and never AV1, for players without an AV1 decoder such as the NVIDIA Shield; `any` = best VP9/AV1 up to 4K |
+| Max resolution | 2160 | 480 to 2160 |
+| Video codec | best available | `h264` plays everywhere (YouTube has it up to 1080p); `vp9` = VP9 up to 4K and never AV1, for players without an AV1 decoder such as the NVIDIA Shield; `any` = the same, but AV1 rather than less than 1080p |
 | Play Apple TV trailers straight from Apple | on | A playlist instead of a file on the server, see [Apple TV](#apple-tv). Off = an MKV |
 | Also list the original video (YouTube link) | off | An extra entry that opens the video in YouTube or the app's YouTube player, without added text. Trailers the addon fetches from YouTube and adds text to are listed either way |
 
