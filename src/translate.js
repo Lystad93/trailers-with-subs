@@ -98,12 +98,13 @@ const GEMINI_INSTRUCTIONS = [
 
 // "Thinking" makes a subtitle translation take 20 seconds instead of two, so ask for as little
 // as the model allows. Which setting a model takes differs: Gemini 3 and later want a level, 2.5
-// wants a budget, and some refuse both with HTTP 400. What a model
+// wants a budget, and some refuse both with HTTP 400. Gemini 3.8 Flash refuses "minimal" and seems to let a
+// budget of 0 pass without stopping its thinking, so "low" is asked for before that. What a model
 // accepts or refuses is remembered, also when the request itself then fails (overloaded, too slow).
 const THINKING = [
   { name: 'minimal', config: { thinkingLevel: 'minimal' } },
-  { name: 'off', config: { thinkingBudget: 0 } },
   { name: 'low', config: { thinkingLevel: 'low' } },
+  { name: 'off', config: { thinkingBudget: 0 } },
   { name: 'model default', config: null },
 ];
 const thinkingFor = new Map(); // model → index into THINKING
