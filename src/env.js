@@ -120,7 +120,7 @@ export const env = {
   // Speech recognition for trailers without any captions: tinyasr, whisper or off.
   asrEngine: (process.env.CAPTIONS_ENGINE || 'off').trim().toLowerCase(),
   asrDir: process.env.CAPTIONS_DIR || '/opt/asr',
-  asrThreads: Math.max(1, num(process.env.CAPTIONS_THREADS, 2)),
+  asrThreads: Math.max(1, num(process.env.CAPTIONS_THREADS, 3)),
   asrTimeoutMs: num(process.env.CAPTIONS_TIMEOUT_SECONDS, 600) * 1000,
 };
 
