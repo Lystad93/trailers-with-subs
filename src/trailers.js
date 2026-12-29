@@ -1,11 +1,15 @@
-import { resolveTmdb, getTitleData } from './tmdb.js';
+import { resolveTmdb, getTitleData, parseStremioId, titleStage } from './tmdb.js';
 import { searchYoutube, SearchSkipped, YT_ID } from './youtube.js';
-import { log, logThrottled } from './env.js';
+import { env, log, logThrottled } from './env.js';
 import { findChannelTrailers, indexReady, normalizeTitle } from './channels.js';
 import { findShorts } from './shorts.js';
 import { isBlocked, isBlockedForViewer } from './blocked.js';
-import { checkRegions } from './regions.js';
+import { checkRegions, lengthOf } from './regions.js';
 import { noSubs } from './nosubs.js';
+import { findAppleTrailers } from './apple.js';
+import { findPlexTrailers, canCaption, isDirect, isPlex } from './plex.js';
+import { youtubeDown } from './ytdlp.js';
+import { translatorName } from './translate.js';
 
 export { normalizeTitle };
 
@@ -95,6 +99,20 @@ async function searchDubs(data, limit) {
 }
 
 /**
+ * The same trailer from two places, listed once: same language, and as long to the second. The first one
+ * stays, and the list is in the order of preference. Lengths that are not known say nothing.
+ */
+export function withoutRepeats(list) {
+  const kept = [];
+  for (const t of list) {
+    if (!kept.some((k) => k.videoId === t.videoId || (k.seconds && t.seconds && k.lang === t.lang && Math.abs(k.seconds - t.seconds) <= 1))) kept.push(t);
+  }
+  return kept;
+}
+
+const LIST_DAYS = { new: 1, released: 7, old: 30 }; // how long Apple's or Plex's answer about a title is kept
+
+/**
  * Finds the trailers to offer for a title.
  * Returns [{ videoId, mode: 'no'|'sub', lang, label, name, short }], in the configured order, Shorts last.
  */
@@ -106,7 +124,7 @@ const NORDIC = {
 };
 const SHORT_HINT = /\b(vertical|shorts?)\b|#shorts/i;
 
-export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, shortsBudgetMs = 2000, deadline = Infinity, search = searchDubs, uploads = searchUploads, regions = checkRegions, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts } = {}) {
+export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searchBudgetMs = 3500, shortsBudgetMs = 2000, deadline = Infinity, search = searchDubs, uploads = searchUploads, regions = checkRegions, channelTrailers = findChannelTrailers, channelsReady = indexReady, shorts = findShorts, apple = env.appleTrailers ? findAppleTrailers : null, plex = env.plexTrailers ? findPlexTrailers : null, captions = canCaption, down = youtubeDown, plexAnyway = false } = {}) {
   // Time left before the answer must go out. The YouTube search and the Shorts check wait at
   // most this long; whatever they have not answered by then finishes in the background.
   const left = (ms) => Math.max(0, Math.min(ms, deadline - Date.now()));
@@ -117,6 +135,14 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   if (!data) return [];
 
   let partial = false;
+  // Apple TV is asked while the rest is looked up. Not for a Norwegian film, which needs no subtitles.
+  const appleJob =
+    apple && config.sub && config.maxSub > 0 && !NO_LANGS.has(data.originalLanguage)
+      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType }, { max: config.maxSub, translate: config.auto && Boolean(translatorName()), days: LIST_DAYS[titleStage(data)] }).catch((err) => {
+          log.debug(`no Apple TV trailers for ${id}: ${err.message}`);
+          return [];
+        })
+      : Promise.resolve([]);
   // Which of TMDB's videos can be watched here, when there is a key to ask with.
   if (!(await regions(rankVideos(data.videos).slice(0, 20).map((v) => v.key), { budgetMs: left(1500) }))) partial = true;
   // A Norwegian trailer needs nothing added, so it can come from YouTube directly or through the
@@ -159,12 +185,39 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     pool.sort((a, b) => langs.indexOf(a.iso_639_1) - langs.indexOf(b.iso_639_1) || ranked.indexOf(a) - ranked.indexOf(b));
     pool = pool
       .filter((v) => !no.some((n) => n.videoId === v.key))
-      .map((v) => ({ videoId: v.key, mode: 'sub', label: subLabel(v.iso_639_1 ?? 'null'), name: v.name || 'Trailer' }));
+      .map((v) => ({ videoId: v.key, mode: 'sub', lang: v.iso_639_1 || null, seconds: lengthOf(v.key), label: subLabel(v.iso_639_1 ?? 'null'), name: v.name || 'Trailer' }));
   }
+
+  // Start the Shorts check for what is already known while Apple TV and the YouTube search are waited for.
+  const early = [...new Set([...no.slice(0, config.maxNo + 2), ...pool.slice(0, config.maxSub + 3)].map((c) => c.videoId))];
+  const earlyAnswers = early.length ? shorts(early, { budgetMs: left(shortsBudgetMs) }) : Promise.resolve(new Map());
+
+  // Apple's trailers go before YouTube's: their subtitles are made by people, often in Norwegian too.
+  let appleTimer;
+  const fromApple = await Promise.race([appleJob, new Promise((r) => (appleTimer = setTimeout(() => r(null), left(2500))))]);
+  clearTimeout(appleTimer);
+  if (!fromApple) partial = true; // it finishes in the background
+  const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no', lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, label: subLabel(t.lang || 'null'), name: `${t.name} (Apple TV)` }));
+
+  // Plex's trailers have no subtitle track. They go before YouTube's when captions can be made for them,
+  // when YouTube cannot be reached, and when nothing else here can have Norwegian text. Without captions
+  // they are never put next to a Norwegian, Danish or Swedish trailer: AIOStreams and Nuvio list the
+  // addon's own links before YouTube ids, so the one without text would play instead.
+  const captioned = captions() && config.auto && data.originalLanguage === 'en';
+  const plexFirst = captioned || down();
+  const nordicFound = () => !captioned && !plexAnyway && (no.length > 0 || neighbours.length > 0);
+  const shortOnes = new Map(await earlyAnswers);
+  const plexWanted = () => plex && config.sub && config.maxSub > 0 && !norwegianFilm && !nordicFound() && (plexFirst || ![...appleTrailers, ...pool].some((t) => shortOnes.get(t.videoId) !== true && !noSubs(t.videoId, config.auto)?.none));
+  const plexJob = plexWanted()
+    ? plex({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType }, { max: config.maxSub, days: LIST_DAYS[titleStage(data)] }).catch((err) => {
+        log.debug(`no Plex trailers for ${id}: ${err.message}`);
+        return [];
+      })
+    : null;
 
   // Every trailer is blocked here: look for another upload of it. This is rare, so it is done even
   // when the search for Norwegian dubs is off.
-  if (config.sub && !norwegianFilm && !pool.length && (data.videos || []).some((v) => isBlocked(v?.key))) {
+  if (config.sub && !norwegianFilm && !pool.length && !appleTrailers.length && (data.videos || []).some((v) => isBlocked(v?.key))) {
     const job = uploads(data).catch((err) => {
       log.debug(`no search for another upload for ${id}: ${err.message}`);
       return null;
@@ -174,12 +227,20 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     clearTimeout(timer);
     if (!found) partial = true;
     else if (found.length && !(await regions(found.map((r) => r.id), { budgetMs: left(1500) }))) partial = true;
-    pool = (found || []).filter((r) => !isBlocked(r.id)).map((r) => ({ videoId: r.id, mode: 'sub', label: subLabel('en'), name: r.title }));
+    pool = (found || []).filter((r) => !isBlocked(r.id)).map((r) => ({ videoId: r.id, mode: 'sub', lang: 'en', seconds: r.duration || null, label: subLabel('en'), name: r.title }));
   }
 
-  // Start the Shorts check for what is already known while the YouTube search runs.
-  const early = [...new Set([...no.slice(0, config.maxNo + 2), ...pool.slice(0, config.maxSub + 3)].map((c) => c.videoId))];
-  const earlyAnswers = early.length ? shorts(early, { budgetMs: left(shortsBudgetMs) }) : Promise.resolve(new Map());
+  let plexTrailers = [];
+  if (plexJob && plexWanted()) {
+    let timer;
+    const fromPlex = await Promise.race([plexJob, new Promise((r) => (timer = setTimeout(() => r(null), left(2500))))]);
+    clearTimeout(timer);
+    if (!fromPlex) partial = true;
+    plexTrailers = (fromPlex || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Plex', lang: 'en', seconds: t.seconds, thumbnail: t.thumbnail, label: subLabel('en'), name: `${t.name} (Plex)` }));
+  }
+  if (down()) partial = true; // YouTube may be back soon, and with it the trailers with text
+
+  pool = withoutRepeats([...appleTrailers, ...plexTrailers, ...pool]);
 
   // Look for Norwegian dubs on YouTube when neither the channels nor TMDB have a Norwegian trailer.
   const searchWanted =
@@ -207,11 +268,14 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     }
   }
 
+  if (nordicFound()) pool = pool.filter((v) => !isPlex(v.videoId)); // the search may have found one since
+
   // Shorts (upright phone videos) are a narrow strip on a TV. They are only used when a group
   // has nothing else, and then they go last. Only the videos that could be listed are checked.
   pool = pool.filter((v) => !no.some((n) => n.videoId === v.videoId)); // a search hit may also be a TMDB video
   const candidates = [...no.slice(0, config.maxNo + 2), ...pool.slice(0, config.maxSub + 3)];
-  const answers = new Map(await earlyAnswers);
+  const answers = shortOnes;
+  for (const t of [...appleTrailers, ...plexTrailers]) answers.set(t.videoId, false);
   const late = [...new Set(candidates.map((c) => c.videoId))].filter((v) => !answers.has(v));
   if (late.length) for (const [v, a] of await shorts(late, { budgetMs: left(shortsBudgetMs) })) answers.set(v, a);
   const isShort = (t) => answers.get(t.videoId) === true || (answers.get(t.videoId) !== false && SHORT_HINT.test(t.name));
@@ -231,6 +295,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // The dub search was skipped or is still running: worth asking again soon.
   if (partial) out.partial = true;
   rememberTitle(out.map((t) => t.videoId), type, id, config);
+  out.stage = titleStage(data);
   out.film = `${data.title}${data.year ? ` (${data.year})` : ''}`;
   return out;
 }
@@ -263,7 +328,7 @@ export async function findAlternative(videoId, mode, options) {
   const title = titleOf.get(videoId);
   if (!title) return null;
   const { type, id, config } = title;
-  const others = (await findTrailers(type, id, { ...config, search: 'off' }, options)).filter((t) => t.videoId !== videoId && !isBlocked(t.videoId));
+  const others = (await findTrailers(type, id, { ...config, search: 'off' }, { ...options, plexAnyway: true })).filter((t) => t.videoId !== videoId && !isBlocked(t.videoId) && (isDirect(t.videoId) || !(options?.down || youtubeDown)()));
   const worth = (t) => (t.mode === mode ? 2 : 0) + (t.mode === 'sub' && noSubs(t.videoId, config.auto) ? 0 : 1);
   const [trailer] = others.sort((a, b) => worth(b) - worth(a));
   return trailer ? { trailer, config } : null;

@@ -9,11 +9,13 @@ import { env, log } from './env.js';
 import { titleDataOf } from './trailers.js';
 import { captionsFor, captionsOn } from './captions.js';
 import { getInfo, forgetInfo, pickFormats, subtitlePlan } from './youtube.js';
-import { runYtdlp, startRun, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from './ytdlp.js';
+import { runYtdlp, startRun, youtubeDown, MAIN, PROXY_DOWN, BOT_CHECK, botCheckHint } from './ytdlp.js';
 import { noteShort } from './shorts.js';
 import { loadNoSubs, noteNoSubs, forgetNoSubs, NO_CAPTIONS_MS } from './nosubs.js';
 import { translateCues, translatorName } from './translate.js';
-import { isBlocked, loadBlocked, noteIfBlocked } from './blocked.js';
+import { isBlocked, loadBlocked, markBlocked, noteIfBlocked } from './blocked.js';
+import { isApple, getAppleInfo, forgetAppleInfo, pickApple, appleSourceArgs, fetchAppleSubtitle } from './apple.js';
+import { isPlex, isDirect, getPlexInfo, plexSourceArgs } from './plex.js';
 import { vttToSrt, parseVtt, cleanCues, cuesToSrt } from './subtitles.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -188,7 +190,13 @@ export function startJob(videoId, profileStr, profile, deps = {}) {
       log.info(`ready: ${key}${retrySubs ? ' (without subtitles for now; rebuilt on a later play)' : ''}`);
       return finalPath(key);
     } catch (err) {
-      await noteIfBlocked(videoId, err);
+      if (isDirect(videoId)) {
+        // The title's next trailer, usually YouTube's, is played instead (see handlePlay).
+        forgetAppleInfo(videoId);
+        await markBlocked(videoId, `the ${isPlex(videoId) ? 'Plex' : 'Apple TV'} trailer failed (${err.message.slice(0, 200)})`, { ms: 60 * 60 * 1000 });
+      } else {
+        await noteIfBlocked(videoId, err);
+      }
       failures.set(key, { at: Date.now(), error: err });
       partReject(err);
       job.failed = err;
@@ -277,6 +285,10 @@ function trackTypes(file) {
 
 // Spawns yt-dlp writing one format to stdout, using the info already fetched.
 function defaultOpenSource(infoPath, formatId, info) {
+  if (info.apple) {
+    return spawn(env.ffmpeg, appleSourceArgs(path.join(path.dirname(infoPath), 'apple.m3u8')), { stdio: ['ignore', 'pipe', 'pipe'] });
+  }
+  if (info.plex) return spawn(env.ffmpeg, plexSourceArgs(info.plex), { stdio: ['ignore', 'pipe', 'pipe'] });
   const run = startRun(info.route);
   const child = spawn(env.ytdlp, [...run.args, '--no-warnings', '--quiet', '--load-info-json', infoPath, '-f', formatId, '-o', '-'], {
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -287,6 +299,7 @@ function defaultOpenSource(infoPath, formatId, info) {
 }
 
 async function defaultFetchSubtitle(infoPath, subKey, workDir, info) {
+  if (info.apple) return fetchAppleSubtitle(info, subKey);
   await runYtdlp(
     ['--load-info-json', infoPath, '--skip-download', '--write-subs', '--write-auto-subs', '--sub-langs', subKey, '--sub-format', 'vtt', '-o', path.join(workDir, 'sub.%(ext)s')],
     { timeoutMs: 60000, only: info.route ?? MAIN }
@@ -306,7 +319,7 @@ const ISO3 = { en: 'eng', no: 'nor', nb: 'nor', nn: 'nno', sv: 'swe', da: 'dan',
 const iso3 = (lang) => ISO3[String(lang || '').toLowerCase().split(/[-_]/)[0]] || null;
 
 export async function buildVideo(videoId, profile, workDir, deps = {}) {
-  const loadInfo = deps.getInfo || getInfo;
+  const loadInfo = deps.getInfo || (isApple(videoId) ? getAppleInfo : isPlex(videoId) ? getPlexInfo : getInfo);
   const openSource = deps.openSource || defaultOpenSource;
   const t0 = Date.now();
 
@@ -318,13 +331,16 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
 
   const withSubs = profile.mode === 'sub';
   const wantBurn = withSubs && profile.subs === 'burn';
-  const picked = pickFormats(info, {
+  const wanted = {
     maxHeight: wantBurn ? Math.min(profile.q, env.burnMaxHeight) : profile.q,
     codec: profile.codec,
     burn: wantBurn,
     audioLang: profile.mode === 'no' ? /^(no|nb|nn)/ : null,
-  });
+  };
+  const picked = info.apple ? await pickApple(info, { ...wanted, fetchImpl: deps.fetchImpl }) : pickFormats(info, wanted);
   if (!picked) throw new Error('no playable formats');
+  if (picked.duration > env.maxDuration) throw new Error(`video is ${Math.round(picked.duration)}s, longer than MAX_DURATION`);
+  if (picked.master) await fsp.writeFile(path.join(workDir, 'apple.m3u8'), picked.master);
   const shape = picked.video || picked.muxed;
   if (shape?.width && shape?.height) noteShort(videoId, shape.height > shape.width); // upright = a Short
   const sources = picked.muxed ? [picked.muxed] : [picked.video, picked.audio];
@@ -335,7 +351,7 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
   // the start. A few megabytes of head start per stream also get the picture going sooner.
   const feeds = procs.map((p) => p.stdout.pipe(new PassThrough({ highWaterMark: 8 * 1024 * 1024 })));
   // Watched from the start: a short download can be over before ffmpeg is even running.
-  const sourceExits = procs.map((p, i) => waitExit(p, `yt-dlp(${sources[i].format_id})`));
+  const sourceExits = procs.map((p, i) => waitExit(p, `${info.apple || info.plex ? 'ffmpeg' : 'yt-dlp'}(${sources[i].format_id})`));
   for (const exit of sourceExits) exit.catch(() => {});
   const killSources = () => {
     for (const p of procs) if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL');
@@ -461,7 +477,7 @@ export async function buildVideo(videoId, profile, workDir, deps = {}) {
   }
 }
 
-const TRANSIENT = /ProxyError|Socks|HTTP Error (429|5\d\d)|timed out|Connection|Temporary failure|reset by peer/i;
+const TRANSIENT = /Apple TV: |ProxyError|Socks|HTTP Error (429|5\d\d)|timed out|Connection|Temporary failure|reset by peer/i;
 
 // Norwegian subtitles are kept per video, so other profiles (burned / soft / quality) and
 // rebuilds don't ask YouTube or the translator again. 'm' holds only human-made Norwegian.
@@ -769,7 +785,8 @@ export async function handlePlay(req, res, videoId, profileStr, profile, deps = 
 
   // Sends the player to another trailer of the same title, when there is one.
   const elsewhere = async () => {
-    if (!isBlocked(videoId) || fs.existsSync(file)) return false;
+    const unreachable = isBlocked(videoId) || (!isDirect(videoId) && (deps.youtubeDown || youtubeDown)());
+    if (!unreachable || fs.existsSync(file)) return false;
     const location = await deps.alternative?.(videoId, profileStr, profile).catch(() => null);
     if (!location || res.headersSent) return false;
     log.info(`${videoId}: cannot be watched from this server; playing another trailer of the title instead`);

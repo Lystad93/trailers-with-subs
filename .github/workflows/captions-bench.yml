@@ -4,7 +4,7 @@ name: Captions comparison
 
 on:
   push:
-    paths: ['asr/**', 'src/captions.js', '.github/workflows/captions-bench.yml']
+    paths: ['asr/**', 'src/captions.js', 'Dockerfile', '.github/workflows/captions-bench.yml']
 
 jobs:
   arm:
@@ -46,3 +46,23 @@ jobs:
           done
           X
           docker run --rm --cpus 2 -v "$PWD/sample:/w" --entrypoint sh captions-bench /w/try.sh
+
+  # The addon's own image, compiled for ARM on an ordinary machine as build.yml does it, then used.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: addon:arm
+          cache-from: type=gha
+      - run: |
+          curl -fsSL -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.6/samples/jfk.wav
+          echo "import { transcribe, wordsToCues, ENGINES } from '/app/src/captions.js'; import { env } from '/app/src/env.js'; const { words } = await transcribe('/w/jfk.wav', '/tmp'); console.log(env.asrEngine, process.arch, wordsToCues(words)); if (words.length !== 22) process.exit(1);" > try.mjs
+          docker run --rm --platform linux/arm64 -v "$PWD:/w" --entrypoint node addon:arm /w/try.mjs

@@ -14,8 +14,16 @@ tinyasr)
   git clone -q --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr /src/tinyasr
   git -C /src/tinyasr sparse-checkout set --no-cone /src/ /include/ /Cargo.toml /LICENSE /README.md
   git -C /src/tinyasr checkout -q $TINYASR
-  (cd /src/tinyasr-cli && cargo build --release)
-  cp /src/tinyasr-cli/target/release/tinyasr-cli $OUT/bin/
+  # TARGETARCH comes from docker buildx; without it, this machine's own kind.
+  case "${TARGETARCH:-$(uname -m)}" in
+    arm64 | aarch64) target=aarch64-unknown-linux-gnu; gcc=aarch64-linux-gnu-gcc ;;
+    *) target=x86_64-unknown-linux-gnu; gcc=x86_64-linux-gnu-gcc ;;
+  esac
+  rustup target add $target
+  command -v $gcc > /dev/null || gcc=cc
+  export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$gcc CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$gcc
+  (cd /src/tinyasr-cli && cargo build --release --target $target)
+  cp /src/tinyasr-cli/target/$target/release/tinyasr-cli $OUT/bin/
   for m in en-ru-uk.tzf silero_vad.onnx; do
     fetch /tmp/$m.gz "https://raw.githubusercontent.com/dkaraush/tinyasr/$TINYASR/models/$m.gz"
     gunzip -c /tmp/$m.gz > $OUT/models/$m
