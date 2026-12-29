@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './tmp-cache.js';
-import { findTrailers, isDubCandidate, isSameTrailer, rankVideos, foreignName } from '../src/trailers.js';
+import { studioOf, findTrailers, isDubCandidate, isSameTrailer, rankVideos, foreignName } from '../src/trailers.js';
 import { normalizeConfig, encodeConfig, decodeConfig, makeProfile, parseProfile } from '../src/config.js';
 
 process.env.SHORTS_CHECK = '0';
@@ -94,12 +94,13 @@ test('finds Norwegian dub and English trailers for a movie', async () => {
     [
       ['KINOtale001', 'no', '🇳🇴 Norsk tale'],
       ['NOnorsk0001', 'no', '🇳🇴 Norsk tale'],
-      ['KINOtekst01', 'no', '🇳🇴 Norsk tekst'],
+      ['KINOtekst01', 'no', '🇳🇴 Kinotrailer'],
       ['ENtrailer01', 'sub', undefined],
       ['ENtrailer02', 'sub', undefined],
     ]
   );
-  assert.equal(out[0].name, 'Frost 2 | Offisiell trailer | Norsk tale (Disney Norge)');
+  assert.deepEqual([out[0].name, out[0].source], ['Frost 2', 'Disney']);
+  assert.deepEqual(['20th Century Studios Norge', 'WarnerBrosNorge', 'Sony Pictures - Danmark', 'Filmweb'].map(studioOf), ['20th Century Studios', 'WarnerBros', 'Sony Pictures', 'Filmweb']);
   assert.equal(out.partial, undefined);
 
   // With the channels turned off, TMDB's Norwegian trailer is still listed.
@@ -137,9 +138,9 @@ test('Danish, else Swedish, when there is no Norwegian trailer; Shorts only when
   assert.deepEqual(
     out.map((t) => [t.videoId, t.mode === 'sub' ? 'sub' : t.lang, t.label]),
     [
-      ['DKtrailer01', 'da', '🇩🇰 Dansk kinotrailer'],
+      ['DKtrailer01', 'da', '🇩🇰 Kinotrailer'],
       ['ENnormal001', 'sub', undefined],
-      ['NOshort0001', 'no', '🇳🇴 Norsk trailer · Short'],
+      ['NOshort0001', 'no', '🇳🇴 Trailer · Short'],
     ]
   );
   assert.equal(out.partial, true, 'one video is not known yet: ask again soon');
@@ -190,7 +191,7 @@ test('non-English films get original-language trailers subtitled; Norwegian film
     ['KOparasite1', 'Koreansk'],
   ]);
   const no = await findTrailers('movie', 'tt8115900', normalizeConfig({ tmdb: 'k3' }), { fetchImpl });
-  assert.deepEqual(no.map((t) => [t.videoId, t.mode, t.label]), [['NOverdens01', 'no', '🇳🇴 Norsk trailer']]);
+  assert.deepEqual(no.map((t) => [t.videoId, t.mode, t.label]), [['NOverdens01', 'no', '🇳🇴 Trailer']]);
 });
 
 test('series resolve through tv_results', async () => {

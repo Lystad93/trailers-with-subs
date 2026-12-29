@@ -337,7 +337,7 @@ test('titles say what sets a trailer apart, and the language only when it is not
     apple: async () => [{ videoId: 'apple-titletest0001', name: 'T', text: 'no', uhd: true, lang: 'en', seconds: 183 }, { videoId: 'apple-titletest0002', name: 'Trailer', text: 'no', lang: 'fr', seconds: 59.6 }],
     plex: async () => [{ videoId: 'plex-iva-7001', name: 'Trailer 3', seconds: 160 }],
   });
-  assert.deepEqual(streams.map((x) => x.title), ['Trailer · 4K · norsk tekst · 3:03 (Apple TV)', 'Trailer · Fransk · norsk tekst · 1:00 (Apple TV)', 'Trailer 3 · uten tekst · 2:40 (Plex)'], 'no captions are made in this test');
+  assert.deepEqual(streams.map((x) => x.title), ['Trailer · 4K · 🇳🇴 Tekst · 3:03 (Apple TV)', 'Trailer · Fransk · 🇳🇴 Tekst · 1:00 (Apple TV)', 'Trailer 3 · uten tekst · 2:40 (Plex)'], 'no captions are made in this test');
 });
 
 test('playing a trailer does not wait for the lookups of a whole list', async () => {

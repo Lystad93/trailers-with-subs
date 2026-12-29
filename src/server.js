@@ -71,14 +71,14 @@ const AIO_EXPIRY_MARGIN_SECONDS = 300;
 
 export function withExpiry(streams, seconds = env.partialRecheckSeconds, now = Date.now()) {
   const expire = Math.floor(now / 1000) + seconds + AIO_EXPIRY_MARGIN_SECONDS;
-  return streams.map((s) => (s.url ? { ...s, url: `${s.url}?expire=${expire}` } : s));
+  return streams.map((s) => (s.url ? { ...s, url: `${s.url}${s.url.includes('?') ? '&' : '?'}expire=${expire}` } : s));
 }
 
 const FLAG = { no: '🇳🇴', da: '🇩🇰', sv: '🇸🇪' };
 
 // Whether a video has captions is only known once it has been asked for, so Norwegian text is
 // promised only when it is fetched already.
-const TEXT = { ready: 'norsk tekst', none: 'uten tekst', unknown: 'norsk tekst hvis mulig' };
+const TEXT = { ready: '🇳🇴 Tekst', none: 'uten tekst', unknown: '🇳🇴 Tekst hvis mulig' };
 const textOf = (videoId, auto) => (hasSubs(videoId, auto) ? 'ready' : noSubs(videoId, auto)?.none || (isPlex(videoId) && !canCaption()) ? 'none' : 'unknown');
 // What an answer was based on; when it no longer holds, the answer is made again.
 const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'blocked' : textOf(v, auto)}${isBlockedForViewer(v) ? ' not direct' : ''}`).join();
@@ -86,11 +86,11 @@ const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'bloc
 // Apple's trailers are played from Apple, with a playlist; the rest are made into a file here.
 const endingFor = (videoId, profile, config) => (config.applestream && canStream(videoId, parseProfile(profile)) ? 'm3u8' : 'mkv');
 
-// "Trailer 3 · 4K · norsk tekst · 2:40 (Plex)": what sets a trailer apart comes first, and the length shows
-// which ones are the same.
+// "Trailer 3 · 4K · 🇳🇴 Tekst · 2:40 (Plex)" and "🇳🇴 Kinotrailer - Whalefall · 2:14 (20th Century Studios)": what
+// sets a trailer apart comes first, and the length shows which ones are the same.
 function titleFor(t, text, source = t.source || 'YouTube') {
-  if (t.mode === 'no') return `${t.label} — ${t.name}`;
   const length = t.seconds && `${Math.floor(Math.round(t.seconds) / 60)}:${String(Math.round(t.seconds) % 60).padStart(2, '0')}`;
+  if (t.mode === 'no') return `${[`${t.label} - ${t.name}`, length].filter(Boolean).join(' · ')} (${source})`;
   return `${[t.name, t.uhd && '4K', t.short && 'Short', foreignName(t.lang), text, length].filter(Boolean).join(' · ')} (${source})`;
 }
 
@@ -111,7 +111,9 @@ export async function buildStreams(type, id, config, origin, deps = {}) {
     const direct = !isBlockedForViewer(t.videoId);
     if (t.mode === 'no' && direct && (config.ytno || isBlocked(t.videoId))) {
       // Nothing is added to a Norwegian trailer, so the player can fetch it from YouTube itself.
-      streams.push({ name: `${flag} Trailer`, title, ytId: t.videoId, ...details });
+      // AIOStreams (2.39.4) puts addresses that start with "https://www.youtube.com/" after all others. With the
+      // port written out it is the same address, played the same way, and keeps its place.
+      streams.push({ name: `${flag} Trailer`, title, ...(config.ytorder ? { url: `https://www.youtube.com:443/watch?v=${t.videoId}` } : { ytId: t.videoId }), ...details });
       continue;
     }
     const profile = makeProfile(t.mode, config);
