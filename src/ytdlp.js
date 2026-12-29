@@ -4,6 +4,8 @@
 // with an address and a Google account of its own. When YouTube blocks a route, or its proxy is
 // down, that route rests and the next one is used. Only playing a trailer moves on to a fallback:
 // searches, channel lists and the prefetch ask far more, and would get every account blocked.
+import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { env, log, logThrottled } from './env.js';
@@ -50,7 +52,10 @@ export function routeStatus() {
   const now = Date.now();
   return routes.map((r) => ({
     name: r.name,
-    ...(r.restUntil > now ? { ok: false, reason: r.reason, until: new Date(r.restUntil).toISOString() } : { ok: true }),
+    // Rested or not, a route whose session YouTube has ended stays blocked until it gets new cookies.
+    ...(r.restUntil > now || (r.sessionEnded && r.reason === 'bot check')
+      ? { ok: false, reason: r.reason, ...(r.restUntil > now && { until: new Date(r.restUntil).toISOString() }) }
+      : { ok: true }),
     ...(r.sessionEnded ? { cookies: 'no longer valid' } : {}),
   }));
 }
@@ -73,6 +78,34 @@ export function baseArgs(route = MAIN, cookies = cookiesOf(route)) {
   return [...args, ...own, '--proxy', proxy || '']; // empty = no proxy, whatever the environment says
 }
 
+// Which sessions YouTube has ended, as a hash, so that a restart does not have to find out by a trailer that fails.
+const endedFile = () => path.join(env.cacheDir, 'ended-sessions.json');
+const hashOf = (session) => createHash('sha256').update(String(session)).digest('base64url');
+const readEnded = () => {
+  try {
+    return JSON.parse(fs.readFileSync(endedFile(), 'utf8'));
+  } catch {
+    return {};
+  }
+};
+function rememberEnded(route) {
+  if (!route.blockedSession) return;
+  try {
+    fs.writeFileSync(endedFile(), JSON.stringify({ ...readEnded(), [route.name]: hashOf(route.blockedSession) }));
+  } catch (err) {
+    log.debug(`could not note that a YouTube session has ended: ${err.message}`);
+  }
+}
+function restoreEnded() {
+  const ended = readEnded();
+  for (const [i, route] of routes.entries()) {
+    const session = sessionOf(cookiesOf(i));
+    if (!session || ended[route.name] !== hashOf(session)) continue;
+    Object.assign(route, { sessionEnded: true, wantsCookies: true, blockedSession: session, reason: 'bot check' });
+    log.warn(`YouTube route "${route.name}": YouTube has ended the session of its cookies. Export new ones from a private window to ${cookiesOf(i)}`);
+  }
+}
+
 /**
  * Arguments for one run on a route, with cookies of its own; call finished(stderr, signal) when it is over.
  * account: false leaves the Google account out. pref: see borrowCookies.
@@ -84,6 +117,7 @@ export function startRun(route = MAIN, { account = true, pref } = {}) {
     const { ended } = own?.giveBack({ keep: !signal }) ?? {}; // a killed run may have left half a file
     if (!account || !(ended || SESSION_ENDED.test(stderr))) return;
     Object.assign(routes[route], { sessionEnded: true, wantsCookies: true, blockedSession: sessionOf(source) });
+    rememberEnded(routes[route]);
     logThrottled(`session-ended-${route}`, 30 * MINUTE, 'warn', `YouTube route "${routes[route].name}": its cookies are no longer valid, because YouTube has ended that session. Export new ones from a private window to ${source}`);
   };
   return { args: baseArgs(route, own?.file ?? source), finished };
@@ -161,7 +195,7 @@ function botCheckCause(number) {
   return 'YouTube did not end the session of its cookies, so it is the address or the account that is blocked';
 }
 
-function noteRouteWorks(number) {
+export function noteRouteWorks(number) {
   const route = routes[number];
   if (!route.reason) return;
   log.info(`YouTube route "${route.name}" works again`);
@@ -251,6 +285,7 @@ export function checkRoutes() {
     if (files.has(cookies)) log.warn(`YouTube routes "${files.get(cookies)}" and "${route.name}" share a cookie file, so both stop when that account is blocked`);
     files.set(cookies, route.name);
   }
+  restoreEnded();
   if (hasFallbacks()) log.info(`YouTube routes, in order: ${routes.map((r) => r.name).join(', ')}`);
 }
 

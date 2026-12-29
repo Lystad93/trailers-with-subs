@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import './tmp-cache.js';
 import { seasonIn } from '../src/seasons.js';
 import { studioOf, findTrailers, isDubCandidate, isSameTrailer, rankVideos, foreignName } from '../src/trailers.js';
+import { buildStreams } from '../src/server.js';
 import { normalizeConfig, encodeConfig, decodeConfig, makeProfile, parseProfile } from '../src/config.js';
 
 process.env.SHORTS_CHECK = '0';
@@ -334,6 +335,17 @@ test('a series is listed by season, the newest first, one of each before more of
   assert.deepEqual((await list({ maxSub: 1 })).map((t) => t[0]), ['BEARs2first', 'BEARs2secnd', 'BEARs2third', 'BEARs1first', 'BEARs1recap']);
   assert.deepEqual(await list({ maxSub: 0 }), []);
   assert.equal(calls.length, 2, 'all seasons in one more request');
+
+  // YouTube refuses the server: recaps, and seasons the others lack, are played by the app itself.
+  const plex = async () => [{ videoId: 'plex-iva-2001', name: 'Trailer', season: 2, seconds: 100 }];
+  const blocked = await findTrailers('series', 'tmdb:1397', normalizeConfig({ tmdb: 'k9', search: 'off', kino: false }), { ...deps, plex, captions: () => true, down: () => true });
+  assert.deepEqual(blocked.map((t) => [t.videoId, Boolean(t.straight)]), [['plex-iva-2001', false], ['BEARs1first', true], ['BEARs1recap', true]]);
+  assert.equal(blocked.partial, true, 'asked again soon');
+  const streams = await buildStreams('series', 'tmdb:1397', normalizeConfig({ tmdb: 'k9', search: 'off', kino: false }), 'http://a', { ...deps, plex, captions: () => true, down: () => true });
+  assert.deepEqual(streams.slice(1).map((s) => [s.title, s.url]), [
+    ['S01 · Trailer · uten tekst (YouTube)', 'https://www.youtube.com:443/watch?v=BEARs1first'],
+    ['S01 · Oppsummering · uten tekst (YouTube)', 'https://www.youtube.com:443/watch?v=BEARs1recap'],
+  ]);
 });
 
 test('the season is read from a title', () => {

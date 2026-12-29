@@ -9,7 +9,7 @@ import { findTrailers } from './trailers.js';
 import { getInfo } from './youtube.js';
 import { isApple, getAppleInfo } from './apple.js';
 import { isPlex, getPlexInfo } from './plex.js';
-import { MAIN, routeStatus, noteRouteError, BOT_CHECK, RATE_LIMITED, botCheckHint } from './ytdlp.js';
+import { MAIN, routeStatus, noteRouteError, noteRouteWorks, BOT_CHECK, RATE_LIMITED, botCheckHint } from './ytdlp.js';
 import { norwegianSubtitles, readSubCache } from './media.js';
 import { noSubs, noteNoSubs } from './nosubs.js';
 import { noteIfBlocked } from './blocked.js';
@@ -75,9 +75,12 @@ async function fetchList(input, fetchImpl) {
 async function mainInfo(videoId) {
   if (isApple(videoId)) return getAppleInfo(videoId);
   if (isPlex(videoId)) return getPlexInfo(videoId);
-  if (!routeStatus()[MAIN].ok) throw new Error(`the main YouTube route is down (${routeStatus()[MAIN].reason})`);
+  const main = routeStatus()[MAIN];
+  if (main.until) throw new Error(`the main YouTube route is down (${main.reason})`); // rested: worth a try, also with an ended session
   try {
-    return await getInfo(videoId, { only: MAIN });
+    const info = await getInfo(videoId, { only: MAIN });
+    if (!main.ok) noteRouteWorks(MAIN);
+    return info;
   } catch (err) {
     noteRouteError(MAIN, err);
     throw err;
