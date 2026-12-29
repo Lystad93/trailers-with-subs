@@ -81,8 +81,8 @@ trailers, and the addon reads each one's playlist and looks at its subtitle trac
    for it. It is fetched once per trailer. Without captions, the title uses YouTube as before.
 
 Wikidata lacks most new films, so a film it has no Apple id for is looked up by name in Apple's public iTunes search. The
-year and the director or an actor have to fit. iTunes allows about 20 searches a minute; when many films wait, the rest are
-looked up the next time they are asked about, and answers are kept for days.
+year and the director or an actor have to fit. iTunes allows about 20 searches a minute, so films wait in
+line. The one asked about last goes first, and the others are ready the next time they are asked about. Answers are kept for days.
 
 The picture is H.264 up to 1080p with stereo AAC sound; with *Video codec* set to `vp9` or `any` and a higher
 resolution, Apple's 4K HEVC (SDR) is used. Spots under 45 seconds and featurettes are left out, and teasers when there is a full trailer.
@@ -91,8 +91,9 @@ the title's next one, and that Apple trailer is not listed for an hour. When App
 repeatedly, it is not asked for 10 minutes and YouTube is used.
 
 Norway has its own version of some trailers, with Norwegian text in the picture (Top Gun: Maverick, Barbie and Oppenheimer among them).
-Those are listed as "🇳🇴 Tekst" and get no text from the addon. Apple does not say which they are; what gives them away
-is a program id that neither the title's US page nor its Swedish one has. That was right for all 19 films tried in December 2026. This is only looked at when `VIEWER_COUNTRY` is `NO`. When the
+Those are listed as "🇳🇴" and get no text from the addon. Apple does not say which they are; what gives them away
+is a program id that neither the title's US page nor its Swedish one has. A trailer that is the same file in Sweden does not count: The Aviator has Finnish text in both.
+The US version is then used, which has none. That was right for all 14 films tried in December 2026. This is only looked at when `VIEWER_COUNTRY` is `NO`. When the
 US version is in 4K and the Norwegian one is not, both are listed, and the 4K one goes first once its text is ready.
 
 In practice this helps with Apple's own films and series. Of 15 titles checked in December 2026, all five Apple
@@ -126,14 +127,14 @@ listed like this:
    have their text.
 3. The other subtitled trailers, quickest source first: Apple TV, Plex, YouTube.
 
-A YouTube trailer is not put first while YouTube refuses the server, nor is one known to have no text. When the 4K trailer cannot be played, the
+While YouTube refuses the server, its trailers are left out when Apple TV or Plex has one. A YouTube trailer is not put first then, nor is one known to have no text. When the 4K trailer cannot be played, the
 player is sent to another of the title's trailers. Apple's 4K takes no room on the server. YouTube's goes through it as a file,
 and `CACHE_MAX_GB` limits those. Plex has nothing above 1080p. Of the 57 titles on a list of new films in December 2026,
 23 had an Apple trailer (7 in 4K).
 
 ## Series
 
-A series has trailers for its seasons, listed as *Sesong 2 · Trailer · 4K · 🇳🇴 Tekst*. The newest season comes first, apart from the
+A series has trailers for its seasons, listed as *S02 · Trailer · 4K · 🇳🇴*. The newest season comes first, apart from the
 4K trailer above. When there are more trailers than fit, every season gets one before any gets a second. Recaps go last, as
 *Oppsummering*; they are rare. The seasons come from Apple TV (its own series), Plex (the five newest seasons) and TMDB's
 YouTube videos (the eight newest).
@@ -386,7 +387,7 @@ time. The addon gives its links an `expire=` time, so AIOMetadata asks again:
 
 - after a minute when the lookup was incomplete (`PARTIAL_RECHECK_SECONDS`). One that found nothing is
   answered with 503 instead.
-- after 10 minutes while a trailer says *🇳🇴 Tekst hvis mulig* (`OPEN_RECHECK_SECONDS`)
+- after 10 minutes while a trailer says *➡🇳🇴* (`OPEN_RECHECK_SECONDS`)
 - after 6 hours otherwise (`FINAL_RECHECK_SECONDS`)
 
 How often the addon itself looks a title up again depends on how likely new trailers are. Until the new answer is
@@ -429,9 +430,9 @@ remembered per video or film, not per request.
   refuses, plays the trailer without subtitles and tries again 10 minutes later.
 - **No subtitles on a trailer.** The video has no captions at all (music-only trailers), or you have turned off
   auto-generated subtitles. The trailer still plays. The logs say which track was used. A trailer's
-  name says *🇳🇴 Tekst* only when its subtitles are fetched already, *🇳🇴 Tekst hvis mulig* before anyone
+  name says *🇳🇴* only when its subtitles are fetched already, *➡🇳🇴* before anyone
   has asked for them, and *uten tekst* once the video is known to have no captions. AIOMetadata shows the old
-  name until it asks again. A title reads like *Trailer 3 · 4K · 🇳🇴 Tekst · 2:40 (Plex)*, and a Norwegian distributor's like *🇳🇴 Kinotrailer - Whalefall · 2:14 (20th Century Studios)*: the language is named only when it is
+  name until it asks again. A title reads like *Trailer 3 · 4K · 🇳🇴 · 2:40 (Plex)*, and a Norwegian distributor's like *🇳🇴 Kinotrailer - Whalefall · 2:14 (20th Century Studios)*: the language is named only when it is
   not English, and the length shows which trailers are the same. A trailer found in two places is listed once, in 4K when one of
   them has it.
 - **"This video is available in United States, Canada …"** in the logs. The trailer is limited to other

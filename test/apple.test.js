@@ -202,11 +202,15 @@ test('Apple goes before the English YouTube trailers, which fill the rest', asyn
   const one = async (...args) => ((asked = args), [{ videoId: 'apple-trailertwotrailer', name: 'Trailer 2', text: 'no', lang: 'en' }]);
   assert.deepEqual((await list(one)).map((t) => t.videoId), ['apple-trailertwotrailer', 'ENtrailer01', 'ENtrailer02']);
   assert.deepEqual([asked[0].imdb, asked[0].tmdbType, asked[0].title, asked[0].year], ['tt11280740', 'tv', 'Severance', '2022']);
-  assert.deepEqual(asked.slice(1), [{ max: 8, translate: false, captions: false, days: 7 }]);
+  const { onWait, ...options } = asked[1];
+  assert.equal(typeof onWait, 'function');
+  assert.deepEqual([options], [{ max: 8, translate: false, captions: false, days: 7 }]);
   assert.deepEqual((await list(async () => [])).map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);
   const failed = await list(async () => { throw new Error('HTTP 403'); });
   assert.deepEqual(failed.map((t) => t.videoId), ['ENtrailer01', 'ENtrailer02']);
   assert.ok(!failed.partial);
+  assert.ok((await list(async () => { throw new Error('Apple TV: HTTP 503'); })).partial, 'asked again soon');
+  assert.ok((await list((title, { onWait }) => { onWait(); return new Promise(() => {}); })).partial, 'does not wait for a queue');
   assert.equal((await list(one, { sub: false })).length, 0);
 });
 
@@ -247,6 +251,21 @@ test('a film without an Apple id is found by name, when the year and the people 
   }
 });
 
+test('the film asked about last is looked for first', async () => {
+  const web = fakeWeb([...WIKIDATA, ['itunes.apple.com/search', { results: [] }]]);
+  await findAppleId(TITLE, web.fetchImpl);
+  const waits = [];
+  const was = env.viewerCountry;
+  env.viewerCountry = 'US';
+  try {
+    await Promise.all(['First', 'Second', 'Third'].map((title, i) => findAppleTrailers({ imdb: `tt000009${i}`, tmdbType: 'movie', title, year: '2026' }, { captions: true, onWait: () => waits.push(title), ...web })));
+  } finally {
+    env.viewerCountry = was;
+  }
+  assert.deepEqual(web.calls.filter((u) => u.includes('search?')).map((u) => new URL(u).searchParams.get('term')), ['First', 'Third', 'Second']);
+  assert.deepEqual(waits, ['Second', 'Third']);
+});
+
 test('iTunes refusing does not stop Apple TV', async () => {
   const web = fakeWeb([...WIKIDATA, ['itunes.apple.com/search', 403], [`tv.apple.com/no/show/${SHOW}`, pageOf(CLIPS)], ['playlist.m3u8', FULL]]);
   await assert.rejects(findAppleTrailers({ imdb: 'tt0000009', tmdbType: 'movie', title: 'X', year: '2026' }, { captions: true, ...web }), /iTunes: HTTP 403/);
@@ -262,7 +281,7 @@ test('one place goes to a 4K trailer from YouTube when 4K is asked for', async (
   const plex = async () => [{ videoId: 'plex-iva-1001', name: 'A' }, { videoId: 'plex-iva-1002', name: 'B' }];
   const order = async (config, over = {}) => (await findTrailers('movie', 'tmdb:78', normalizeConfig({ search: 'off', kino: false, maxSub: 2, q: 1080, codec: 'h264', ...config }), { tmdbKey: 'k', fetchImpl: web, regions: async () => true, shorts: async (ids) => new Map(ids.map((id) => [id, false])), apple: async () => [], plex, captions: () => true, down: () => false, ...over })).map((t) => t.videoId);
   assert.deepEqual(await order({ q: 2160, codec: 'vp9' }), ['UHDtrailer1', 'plex-iva-1001']);
-  assert.deepEqual(await order({ q: 2160, codec: 'vp9' }, { down: () => true }), ['plex-iva-1001', 'UHDtrailer1'], 'YouTube refuses the server');
+  assert.deepEqual(await order({ q: 2160, codec: 'vp9' }, { down: () => true }), ['plex-iva-1001', 'plex-iva-1002'], 'YouTube refuses the server');
   assert.deepEqual(await order({ q: 2160, codec: 'vp9', first: 'no' }), ['plex-iva-1001', 'UHDtrailer1']);
   assert.deepEqual(await order({}), ['plex-iva-1001', 'plex-iva-1002']);
   const same = [{ videoId: 'a', lang: 'en', seconds: 100 }, { videoId: 'b', lang: 'en', seconds: 100, uhd: true }, { videoId: 'c', lang: 'en', seconds: 100, uhd: true }];
@@ -344,7 +363,7 @@ test('titles say what sets a trailer apart, and the language only when it is not
     apple: async () => [{ videoId: 'apple-titletest0001', name: 'T', text: 'no', uhd: true, lang: 'en', seconds: 183 }, { videoId: 'apple-titletest0002', name: 'Trailer', text: 'no', lang: 'fr', seconds: 59.6 }],
     plex: async () => [{ videoId: 'plex-iva-7001', name: 'Trailer 3', seconds: 160 }],
   });
-  assert.deepEqual(streams.map((x) => x.title), ['Trailer · 4K · 🇳🇴 Tekst · 3:03 (Apple TV)', 'Trailer · Fransk · 🇳🇴 Tekst · 1:00 (Apple TV)', 'Trailer 3 · uten tekst · 2:40 (Plex)'], 'no captions are made in this test');
+  assert.deepEqual(streams.map((x) => x.title), ['Trailer · 4K · 🇳🇴 · 3:03 (Apple TV)', 'Trailer · Fransk · 🇳🇴 · 1:00 (Apple TV)', 'Trailer 3 · uten tekst · 2:40 (Plex)'], 'no captions are made in this test');
 });
 
 test('playing a trailer does not wait for the lookups of a whole list', async () => {

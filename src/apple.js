@@ -147,33 +147,52 @@ export async function findAppleId({ imdb, tmdbType }, fetchImpl = fetch) {
 // Films Wikidata has no Apple TV id for, which is most new ones: Apple's public iTunes search knows them by
 // name, and its link leads to the Apple TV page. Names are shared, so the year and the director or an actor must fit.
 
-const MAX_WAITING = 6; // while a whole catalog is looked up, the rest get this source the next time they are asked about
-let waiting = 0;
+// iTunes takes one film every few seconds, and an app asks about a whole row at a time. The film asked about last goes
+// first, since that is the one being looked at. The others follow in the background, for the next time they are asked about.
+const MAX_WAITING = 60;
+const inLine = []; // the newest last
+let searching = false;
+let lastSearch = 0;
+
+async function nextInLine() {
+  if (searching) return;
+  searching = true;
+  while (inLine.length) {
+    await inLine.pop().start();
+    lastSearch = Date.now();
+  }
+  searching = false;
+}
+
+/** The film's page, when its turn has come. onWait is called when that will take a while. */
+function pageFromStore(title, fetchImpl, onWait) {
+  if (searching || Date.now() - lastSearch < 3000) onWait?.();
+  return new Promise((resolve, reject) => {
+    inLine.push({ start: () => searchStore(title, fetchImpl).then(resolve, reject), reject });
+    if (inLine.length > MAX_WAITING) inLine.shift().reject(new Error('iTunes: too many films are waiting'));
+    nextInLine();
+  });
+}
+
 const plainName = (s) => String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-async function pageFromStore({ title, originalTitle, year, directors = [], cast = [] }, fetchImpl) {
-  if (waiting >= MAX_WAITING) throw new Error('iTunes: too many films are waiting');
-  waiting++;
-  try {
-    const names = [title, originalTitle].map(plainName).filter(Boolean);
-    for (const store of new Set(['us', country()])) {
-      const query = new URLSearchParams({ term: title, country: store, limit: '200' }); // asked for films only, it finds nothing (December 2026)
-      const answer = await request(`https://itunes.apple.com/search?${query}`, fetchImpl, MEDIA_HOSTS, { by: storeLimiter, state: storeState, name: 'iTunes' });
-      const hits = (JSON.parse(answer || '{}').results || []).filter(
-        (r) => r.kind === 'feature-movie' && r.trackViewUrl && names.includes(plainName(String(r.trackName).replace(/\(\d{4}\)\s*$/, ''))) && Math.abs(Number(String(r.releaseDate).slice(0, 4)) - Number(year)) <= 1
-      );
-      for (const hit of hits.slice(0, 2)) {
-        const html = await request(hit.trackViewUrl, fetchImpl, MEDIA_HOSTS);
-        const maker = plainName(hit.artistName);
-        const text = plainName(html);
-        const same = directors.some((d) => maker.includes(plainName(d))) || cast.slice(0, 5).some((c) => text.includes(plainName(c.name)));
-        if (same && trailersOnPage(html).length) return html;
-      }
+async function searchStore({ title, originalTitle, year, directors = [], cast = [] }, fetchImpl) {
+  const names = [title, originalTitle].map(plainName).filter(Boolean);
+  for (const store of new Set(['us', country()])) {
+    const query = new URLSearchParams({ term: title, country: store, limit: '200' }); // asked for films only, it finds nothing (December 2026)
+    const answer = await request(`https://itunes.apple.com/search?${query}`, fetchImpl, MEDIA_HOSTS, { by: storeLimiter, state: storeState, name: 'iTunes' });
+    const hits = (JSON.parse(answer || '{}').results || []).filter(
+      (r) => r.kind === 'feature-movie' && r.trackViewUrl && names.includes(plainName(String(r.trackName).replace(/\(\d{4}\)\s*$/, ''))) && Math.abs(Number(String(r.releaseDate).slice(0, 4)) - Number(year)) <= 1
+    );
+    for (const hit of hits.slice(0, 2)) {
+      const html = await request(hit.trackViewUrl, fetchImpl, MEDIA_HOSTS);
+      const maker = plainName(hit.artistName);
+      const text = plainName(html);
+      const same = directors.some((d) => maker.includes(plainName(d))) || cast.slice(0, 5).some((c) => text.includes(plainName(c.name)));
+      if (same && trailersOnPage(html).length) return html;
     }
-    return null;
-  } finally {
-    waiting--;
   }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -372,13 +391,13 @@ async function usableTrailers(html, { max, translate, captions, abroad, fetchImp
  * text: 'no' = Apple has Norwegian subtitles; 'burned' = Norwegian text is in the picture already; 'en' = only English ones, listed when `translate` is set;
  * null = none, listed when `captions` is set and the trailer is in English. uhd: there is a 4K picture we can use.
  */
-export async function findAppleTrailers(title, { max = 2, translate = false, captions = false, days = 1, fetchImpl = fetch } = {}) {
+export async function findAppleTrailers(title, { max = 2, translate = false, captions = false, days = 1, onWait, fetchImpl = fetch } = {}) {
   const target = await findAppleId(title, fetchImpl);
   const byName = !target && title.tmdbType === 'movie' && title.title && title.year && (translate || captions);
   if (!target && !byName) return [];
   const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:5`;
   const found = await lists.wrap(key, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
-    let html = target ? await page(`${country()}/${target.kind}/${target.id}`, fetchImpl) : await pageFromStore(title, fetchImpl);
+    let html = target ? await page(`${country()}/${target.kind}/${target.id}`, fetchImpl) : await pageFromStore(title, fetchImpl, onWait);
     if (!html) return [];
     let abroad = null;
     if (country() === 'no') {
@@ -398,8 +417,12 @@ export async function findAppleTrailers(title, { max = 2, translate = false, cap
 // Playing one
 
 async function clipFromPage(videoId, fetchImpl) {
-  const html = await page(`${country()}/clip/${clipIdOf(videoId)}`, fetchImpl, { now: true });
-  const clip = [...playables(pageData(html))].find((p) => p.videoId === videoId);
+  let clip;
+  for (const store of new Set([country(), 'us'])) { // some of the listed ones are the US version
+    const html = await page(`${store}/clip/${clipIdOf(videoId)}`, fetchImpl, { now: true });
+    clip = [...playables(pageData(html))].find((p) => p.videoId === videoId);
+    if (clip) break;
+  }
   if (!clip) throw new Error('Apple TV no longer has this trailer');
   const burned = Boolean(clips.get(videoId)?.burned);
   clips.set(videoId, { url: clip.url, title: clip.title, burned }, 30 * DAY);
@@ -490,6 +513,8 @@ export async function appleClock(info, { fetchImpl = fetch } = {}) {
 }
 
 export function resetAppleForTests() {
+  inLine.length = 0;
+  lastSearch = 0;
   for (const memo of [lists, clips, infos]) memo.store.clear();
   idList = null;
   [tvState, storeState, retryAt] = [calm(), calm(), 0];

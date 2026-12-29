@@ -199,11 +199,13 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
 
   let partial = false;
   // Apple TV is asked while the rest is looked up. Not for a Norwegian film, which needs no subtitles.
+  let appleLater;
+  const appleWaits = new Promise((r) => (appleLater = () => r(null)));
   const appleJob =
     apple && config.sub && config.maxSub > 0 && !NO_LANGS.has(data.originalLanguage)
-      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType, title: data.title, originalTitle: data.originalTitle, year: data.year, directors: data.directors, cast: data.cast }, { max: Math.min(config.maxSub, target.tmdbType === 'tv' ? APPLE_MAX_SERIES : APPLE_MAX), translate: config.auto && Boolean(translatorName()), captions: config.auto && captions(), days: LIST_DAYS[titleStage(data)] }).catch((err) => {
+      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType, title: data.title, originalTitle: data.originalTitle, year: data.year, directors: data.directors, cast: data.cast }, { max: Math.min(config.maxSub, target.tmdbType === 'tv' ? APPLE_MAX_SERIES : APPLE_MAX), translate: config.auto && Boolean(translatorName()), captions: config.auto && captions(), days: LIST_DAYS[titleStage(data)], onWait: appleLater }).catch((err) => {
           log.debug(`no Apple TV trailers for ${id}: ${err.message}`);
-          return [];
+          return /^(?:Apple TV|iTunes): /.test(err.message) ? null : []; // null: not answered this time
         })
       : Promise.resolve([]);
   const captioned = captions() && config.auto && data.originalLanguage === 'en';
@@ -268,7 +270,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
 
   // Apple's trailers go before YouTube's: their subtitles are made by people, often in Norwegian too.
   let appleTimer;
-  const fromApple = await Promise.race([appleJob, new Promise((r) => (appleTimer = setTimeout(() => r(null), left(deadline === Infinity ? 15000 : 2500))))]); // nobody waits when there is no deadline
+  const fromApple = await Promise.race([appleJob, ...(deadline === Infinity ? [] : [appleWaits]), new Promise((r) => (appleTimer = setTimeout(() => r(null), left(deadline === Infinity ? 15000 : 2500))))]); // nobody waits when there is no deadline
   clearTimeout(appleTimer);
   if (!fromApple) partial = true; // it finishes in the background
   const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no' || t.text === 'burned', burned: t.text === 'burned', uhd: Boolean(t.uhd) && canShow4k, lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, ...describe(t.name, data) }));
@@ -306,11 +308,14 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     if (!fromPlex) partial = true;
     plexTrailers = (fromPlex || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Plex', lang: 'en', seconds: t.seconds, thumbnail: t.thumbnail, ...describe(t.name, data, t) }));
   }
-  if (down()) partial = true; // YouTube may be back soon, and with it the trailers with text
+  if (down()) {
+    partial = true; // YouTube may be back soon, and with it the trailers with text
+    // Until then a trailer from there would only play one of the others.
+    if (appleTrailers.length || plexTrailers.length) pool = [];
+  }
 
   pool = withoutRepeats([...appleTrailers, ...plexTrailers, ...pool], { trusted: (t) => isDirect(t.videoId) || !down() })
-    // While YouTube is down, what can be played goes first.
-    .sort((a, b) => (down() ? Number(isDirect(b.videoId)) - Number(isDirect(a.videoId)) : 0) || bySeason(a, b));
+    .sort(bySeason);
   // The quick sources come first, but one of the places in the list goes to a 4K trailer when there is one.
   const surely = (t) => t.texted || ready(t.videoId, config.auto);
   const playable4k = pool.filter((t) => t.uhd && !t.recap && shortOnes.get(t.videoId) !== true && !noSubs(t.videoId, config.auto)?.none && (isDirect(t.videoId) || !down()));

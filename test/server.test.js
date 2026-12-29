@@ -112,7 +112,7 @@ test('stream response is what AIOMetadata expects, and links play', async () => 
   assert.equal(parsed[0].title, '🇳🇴 Trailer - Dune (YouTube)');
   // A Norwegian trailer needs nothing added: the player fetches it from YouTube itself.
   assert.match(parsed[0].url, /^https:\/\/www\.youtube\.com:443\/watch\?v=NOduneNO001&expire=\d+$/);
-  assert.equal(parsed[1].title, 'Main Trailer · 🇳🇴 Tekst hvis mulig (YouTube)');
+  assert.equal(parsed[1].title, 'Main Trailer · ➡🇳🇴 (YouTube)');
   assert.match(parsed[1].url, /\/play\/n9xhJrPXop4\/sub\.2160\.any\.soft\.a\/[\w-]{16}\.mkv\?expire=\d+$/);
   assert.deepEqual(streams.map((s) => s.thumbnail), ['NOduneNO001', 'n9xhJrPXop4'].map((id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`));
   assert.equal(streams[1].description, `${parsed[1].title}\nYouTube`);
@@ -170,7 +170,7 @@ test('a trailer known to have no captions is not said to have Norwegian text', a
   const { buildStreams } = await import('../src/server.js');
   const { decodeConfig } = await import('../src/config.js');
   const titles = async () => (await buildStreams('movie', 'tt1160419', decodeConfig(''), base)).map((s) => s.title);
-  assert.equal((await titles())[1], 'Main Trailer · 🇳🇴 Tekst hvis mulig (YouTube)');
+  assert.equal((await titles())[1], 'Main Trailer · ➡🇳🇴 (YouTube)');
   await noteNoSubs('n9xhJrPXop4', true, true);
   assert.equal((await titles())[1], 'Main Trailer · uten tekst (YouTube)');
   // Once the subtitles are fetched they are promised, also in an answer that was kept.
@@ -178,7 +178,7 @@ test('a trailer known to have no captions is not said to have Norwegian text', a
   assert.match((await listed()).title, /uten tekst/);
   fs.mkdirSync(path.join(tmp, 'subs'), { recursive: true });
   fs.writeFileSync(path.join(tmp, 'subs', 'n9xhJrPXop4.a.srt'), 'tekst');
-  assert.equal((await listed()).title, 'Main Trailer · 🇳🇴 Tekst (YouTube)');
+  assert.equal((await listed()).title, 'Main Trailer · 🇳🇴 (YouTube)');
   assert.equal((await listed()).name, '🇳🇴 Tekstet');
   const final = aioLifetime([await listed()]);
   assert.ok(final > 21590 && final <= 21600, `kept ${final}s`);

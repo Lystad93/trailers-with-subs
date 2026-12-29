@@ -78,7 +78,7 @@ const FLAG = { no: '🇳🇴', da: '🇩🇰', sv: '🇸🇪' };
 
 // Whether a video has captions is only known once it has been asked for, so Norwegian text is
 // promised only when it is fetched already.
-const TEXT = { ready: '🇳🇴 Tekst', none: 'uten tekst', unknown: '🇳🇴 Tekst hvis mulig' };
+const TEXT = { ready: '🇳🇴', none: 'uten tekst', unknown: '➡🇳🇴' }; // the arrow: will be made, if it can be
 const textOf = (videoId, auto) => (hasSubs(videoId, auto) ? 'ready' : noSubs(videoId, auto)?.none || (isPlex(videoId) && !canCaption()) ? 'none' : 'unknown');
 // What an answer was based on; when it no longer holds, the answer is made again.
 const stateOf = (videos, auto) => videos.map((v) => `${v}:${isBlocked(v) ? 'blocked' : textOf(v, auto)}${isBlockedForViewer(v) ? ' not direct' : ''}`).join();
@@ -91,7 +91,7 @@ const endingFor = (videoId, profile, config) => (config.applestream && canStream
 function titleFor(t, text, source = t.source || 'YouTube') {
   const length = t.seconds && `${Math.floor(Math.round(t.seconds) / 60)}:${String(Math.round(t.seconds) % 60).padStart(2, '0')}`;
   if (t.mode === 'no') return `${[`${t.label} - ${t.name}`, length].filter(Boolean).join(' · ')} (${source})`;
-  return `${[t.seasons && `Sesong ${t.seasons}`, t.name, t.uhd && '4K', t.short && 'Short', foreignName(t.lang), text, length].filter(Boolean).join(' · ')} (${source})`;
+  return `${[t.seasons && `S${t.seasons.replace(/\d+/g, (n) => n.padStart(2, '0'))}`, t.name, t.uhd && '4K', t.short && 'Short', foreignName(t.lang), text, length].filter(Boolean).join(' · ')} (${source})`;
 }
 
 export async function buildStreams(type, id, config, origin, deps = {}) {

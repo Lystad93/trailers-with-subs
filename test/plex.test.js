@@ -105,7 +105,7 @@ test('Plex is used where YouTube has no trailer with text, or cannot be reached'
   await noteNoSubs('ENnocaps001', true, true);
   assert.deepEqual((await run(['ENnocaps001'])).ids, ['plex-iva-553716', 'ENnocaps001']);
   const down = await run(['ENtrailer01'], { down: () => true });
-  assert.deepEqual([down.ids, down.partial], [['plex-iva-553716', 'ENtrailer01'], true]);
+  assert.deepEqual([down.ids, down.partial], [['plex-iva-553716'], true], 'one that cannot be fetched now is left out');
   assert.deepEqual((await run(['ENtrailer01'], { captions: () => true })).ids, ['plex-iva-553716', 'ENtrailer01'], 'before YouTube once captions can be made');
   assert.deepEqual((await run(['ENtrailer01'], { captions: () => true, config: { auto: false } })).ids, ['ENtrailer01']);
   const nordic = { config: { kino: true }, channelsReady: () => true, channelTrailers: () => [{ id: 'NOkino00001', title: 'Oppenheimer | Trailer', channel: 'X', lang: 'no' }] };
