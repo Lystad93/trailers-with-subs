@@ -161,8 +161,9 @@ async function geminiWith(model, texts, body, fetchImpl, timeoutMs, signal) {
 // while, so the next trailer goes straight to a model that answers.
 const resting = new Map(); // model → until
 
-function geminiModels() {
-  const all = [env.geminiModel, ...env.geminiFallbackModel.split(',')].map((m) => m.trim()).filter(Boolean);
+// fast: someone is waiting, so the lighter model goes first.
+function geminiModels(fast) {
+  const all = [fast ? env.geminiFastModel : '', env.geminiModel, ...env.geminiFallbackModel.split(',')].map((m) => m.trim()).filter(Boolean);
   const models = [...new Set(all)];
   const now = Date.now();
   const awake = models.filter((m) => !(resting.get(m) > now));
@@ -229,7 +230,7 @@ async function gemini(texts, fetchImpl, context, { patient = false, models: used
   let patience = 1;
   // Two rounds: "overloaded" is often over a few seconds later.
   for (let round = 1; round <= 2; round++) {
-    const models = geminiModels().filter((m) => !confused.has(m));
+    const models = geminiModels(!patient).filter((m) => !confused.has(m));
     if (!models.length) break;
     if (!patient) {
       try {
