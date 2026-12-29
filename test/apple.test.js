@@ -394,7 +394,15 @@ test('Norway’s own version of a trailer has text in the picture, and gets none
   assert.deepEqual((await findAppleTrailers(FILM, { captions: true, fetchImpl: same.fetchImpl })).map((t) => t.text), [null], 'the same program everywhere');
   await resetAppleForTests();
   const european = web(own, theirs, own);
-  assert.deepEqual((await findAppleTrailers(FILM, { captions: true, fetchImpl: european.fetchImpl })).map((t) => t.text), [null], 'only the US has another one');
+  assert.deepEqual((await findAppleTrailers(FILM, { captions: true, fetchImpl: european.fetchImpl })).map((t) => [t.videoId, t.text]), [['apple-americanversion11', null]], 'shared by Norway and Sweden: the US one has no text');
+  // The Aviator: another number in each country, but the same file, with Finnish text.
+  await resetAppleForTests();
+  const swedish = clip('swedishversion111', 'Trailer', 140);
+  swedish.playable.assets.programId = '458110999';
+  const nordic = fakeWeb([[`a=swedishversion111`, hd]]);
+  const first = web(own, theirs, swedish).fetchImpl;
+  const both = (url, o) => (String(url).includes('swedishversion111') ? nordic.fetchImpl(url) : first(url, o));
+  assert.deepEqual((await findAppleTrailers(FILM, { captions: true, fetchImpl: both })).map((t) => [t.videoId, t.text]), [['apple-americanversion11', null]], 'the same file in Sweden');
 });
 
 test('text in the picture goes first until the 4K one has its own', async () => {

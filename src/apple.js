@@ -303,6 +303,26 @@ const lengthOfPlaylist = (lines) => lines.reduce((sum, l) => sum + (l.startsWith
 // trailer's own data says so, but it is then another program than on the US and the Swedish page. The US alone
 // will not do: Interstellar's trailer is the same all over Europe, without text. Frames of 19 films agreed
 // (2026-12-29). `abroad` gives another country's trailers of the title.
+// The Aviator showed that another program is not enough: Norway, Sweden and Finland each have their own, all with
+// Finnish text. The Norwegian and Swedish files then have the same bitrates, which they have not when the text differs.
+const sameFiles = (a, b) => {
+  const rates = (m) => m.videos.map((v) => `${v.size}:${v.rate}:${v.peak}`).sort().join();
+  return a.videos.length > 0 && rates(a) === rates(b);
+};
+
+/** Is it the Swedish trailer under another number? The one nearest in length is compared. */
+async function alsoSwedish(t, master, swedish, fetchImpl) {
+  const apart = (o) => Math.abs((o.duration || 0) - (t.duration || 0));
+  const theirs = [...swedish].sort((a, b) => apart(a) - apart(b))[0];
+  if (!theirs) return false;
+  try {
+    return sameFiles(master, parseMaster(await playlist(theirs.url, fetchImpl, { hosts: MASTER_HOSTS, mayRefuse: true }), theirs.url));
+  } catch (err) {
+    if (/^Apple TV: /.test(err.message)) throw err;
+    return false;
+  }
+}
+
 async function usableTrailers(html, { max, translate, captions, abroad, fetchImpl }) {
   const out = [];
   const thumbnail = pictureOf(html);
@@ -328,9 +348,13 @@ async function usableTrailers(html, { max, translate, captions, abroad, fetchImp
     const lang = base(streams?.audio?.lang) || null;
     const others = streams && !text && t.home && abroad ? await abroad('us') : [];
     const among = (list) => list.some((o) => o.programId === t.programId || o.videoId === t.videoId);
-    const burned = Boolean(t.programId) && others.length > 0 && !among(others) && !among(await abroad('se'));
-    // The version without the text may be in 4K where this one is not.
-    if (burned) queue.push(...others.filter((o) => !queue.some((q) => q.videoId === o.videoId)).slice(0, 1));
+    const ours = Boolean(t.programId) && others.length > 0 && !among(others); // not the one the US has
+    const swedish = ours ? await abroad('se') : [];
+    const burned = ours && !among(swedish) && !(await alsoSwedish(t, master, swedish, fetchImpl));
+    // The US has the one without text, which may also be in 4K where this one is not.
+    if (ours) queue.push(...others.filter((o) => !queue.some((q) => q.videoId === o.videoId)).slice(0, 1));
+    // Shared with other countries: it may have Finnish text, or none. The US one is sure to have none.
+    if (ours && !burned) continue;
     if (!streams || !(burned || text === 'no' || (text === 'en' && translate) || (!text && captions && lang === 'en'))) continue;
     if (burned) infos.store.delete(t.videoId);
     clips.set(t.videoId, { url: t.url, title: t.title, burned }, 30 * DAY);
@@ -352,7 +376,7 @@ export async function findAppleTrailers(title, { max = 2, translate = false, cap
   const target = await findAppleId(title, fetchImpl);
   const byName = !target && title.tmdbType === 'movie' && title.title && title.year && (translate || captions);
   if (!target && !byName) return [];
-  const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:4`;
+  const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:5`;
   const found = await lists.wrap(key, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
     let html = target ? await page(`${country()}/${target.kind}/${target.id}`, fetchImpl) : await pageFromStore(title, fetchImpl);
     if (!html) return [];
