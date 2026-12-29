@@ -1,8 +1,0 @@
-#EXTM3U
-#EXT-X-TARGETDURATION:156
-#EXT-X-VERSION:4
-#EXT-X-MEDIA-SEQUENCE:0
-#EXT-X-PLAYLIST-TYPE:VOD
-#EXTINF:156.156,
-https://raw.githubusercontent.com/Lystad93/trailers-with-subs/refs/heads/claude/project-thread-1kppus/player-test/own.vtt
-#EXT-X-ENDLIST
