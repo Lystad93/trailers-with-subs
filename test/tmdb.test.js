@@ -90,3 +90,11 @@ test('a title’s age decides how often its trailers are looked up', () => {
   assert.equal(stage({ tmdbType: 'tv', date: '2015-01-01', lastAired: '2026-12-01', ended: true }), 'new', 'the last episode was this month');
   assert.equal(stage({ tmdbType: 'tv', date: '2008-01-20', lastAired: '2013-09-29', ended: true }), 'old');
 });
+
+test('after a quiet spell a few requests start at once, then the usual rate', async () => {
+  const limiter = createLimiter({ concurrency: 20, perSecond: 20, burst: 4 });
+  const begin = Date.now();
+  const starts = await Promise.all(Array.from({ length: 6 }, () => limiter.run(async () => Date.now() - begin)));
+  assert.ok(starts[3] < 40, `four at once: ${starts}`);
+  assert.ok(starts[4] >= 40 && starts[5] >= 90, `then one every 50 ms: ${starts}`);
+});

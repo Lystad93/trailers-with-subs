@@ -51,14 +51,22 @@ export function withoutAds(videos) {
 
 const NOISE = /\s*[([](?:4k|hd|uhd|4k uhd|ultra hd|\d{4})[)\]]/gi;
 
+// The app shows two short lines; the language and the length should fit after the name.
+const NAME_MAX = 30;
+const shorten = (name) => (name.length <= NAME_MAX ? name : `${name.slice(0, NAME_MAX).replace(/\s+\S*$/, '').replace(/[\s:|,–—-]+$/, '')}…`);
+
 /** What a trailer is called without the film's name, the year and "Official": "Trailer 3". */
-export function shortName(name, data) {
+export const shortName = (name, data) => shorten(fullName(name, data)) || 'Trailer';
+
+function fullName(name, data) {
   let out = String(name || '').replace(NOISE, '').trim();
-  for (const film of [data.title, data.originalTitle].filter(Boolean)) {
-    const escaped = film.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const film of [data.norwegianTitle, data.title, data.originalTitle].filter(Boolean)) {
+    const escaped = film.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[-–—]/g, '[-–—]');
     out = out.replace(new RegExp(`^${escaped}(?![\\p{L}\\p{N}])[\\s:|–—-]*`, 'iu'), '');
   }
-  return out.replace(/^official\s+(?=\S)/i, '').trim() || 'Trailer';
+  // A line from the film after the kind says nothing here: "Teaser - 'Familiar faces. Well, mostly.'"
+  out = out.replace(/\b(trailer|teaser)\s*[:|–—-]\s*['"‘“].*$/i, '$1').replace(/\bofficial\s+(?=\S)/i, '').trim();
+  return out || 'Trailer';
 }
 
 const NETWORK = /\s*[|–—-]\s*(?:netflix|hbo(?: max)?|max|apple tv\+?|prime video|disney\+|hulu|fx|peacock|paramount\+|skyshowtime)\s*$/i;
@@ -66,7 +74,7 @@ const NETWORK = /\s*[|–—-]\s*(?:netflix|hbo(?: max)?|max|apple tv\+?|prime v
 /** What sets a trailer apart, for a series with the season it is for: { name, season, seasons, recap }. */
 function describe(name, data, { season = null, recap = RECAP.test(name || '') } = {}) {
   if (data.tmdbType !== 'tv') return { name: recap ? 'Oppsummering' : shortName(name, data), recap };
-  const about = seasonIn(shortName(name, data).replace(NETWORK, ''), season);
+  const about = seasonIn(fullName(name, data).replace(NETWORK, ''), season);
   return { name: recap ? 'Oppsummering' : shortName(about.rest, data), season: about.season, seasons: about.seasons, recap };
 }
 
@@ -191,13 +199,22 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
 
   let partial = false;
   // Apple TV is asked while the rest is looked up. Not for a Norwegian film, which needs no subtitles.
+  let appleLater;
+  const appleWaits = new Promise((r) => (appleLater = () => r(null)));
   const appleJob =
     apple && config.sub && config.maxSub > 0 && !NO_LANGS.has(data.originalLanguage)
-      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType, title: data.title, originalTitle: data.originalTitle, year: data.year, directors: data.directors, cast: data.cast }, { max: Math.min(config.maxSub, target.tmdbType === 'tv' ? APPLE_MAX_SERIES : APPLE_MAX), translate: config.auto && Boolean(translatorName()), captions: config.auto && captions(), days: LIST_DAYS[titleStage(data)] }).catch((err) => {
+      ? apple({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType, title: data.title, originalTitle: data.originalTitle, year: data.year, directors: data.directors, cast: data.cast }, { max: Math.min(config.maxSub, target.tmdbType === 'tv' ? APPLE_MAX_SERIES : APPLE_MAX), translate: config.auto && Boolean(translatorName()), captions: config.auto && captions(), days: LIST_DAYS[titleStage(data)], onWait: appleLater }).catch((err) => {
           log.debug(`no Apple TV trailers for ${id}: ${err.message}`);
-          return [];
+          return /^(?:Apple TV|iTunes): /.test(err.message) ? null : []; // null: not answered this time
         })
       : Promise.resolve([]);
+  const captioned = captions() && config.auto && data.originalLanguage === 'en';
+  const askPlex = () => plex({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType }, { max: config.maxSub, days: LIST_DAYS[titleStage(data)] }).catch((err) => {
+        log.debug(`no Plex trailers for ${id}: ${err.message}`);
+        return [];
+      });
+  // With captions Plex is always wanted, and is asked at once: a series takes a second or two.
+  const plexSoon = plex && captioned && config.sub && config.maxSub > 0 ? askPlex() : null;
   const family = data.genres.includes(ANIMATION) || data.genres.includes(FAMILY);
   // Norwegian distributors' own uploads: Norwegian text is already in the picture.
   const fromChannels = config.no && config.kino ? channelTrailers(data, { preferDubbed: family, nordic: config.nordic }) : [];
@@ -253,7 +270,7 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
 
   // Apple's trailers go before YouTube's: their subtitles are made by people, often in Norwegian too.
   let appleTimer;
-  const fromApple = await Promise.race([appleJob, new Promise((r) => (appleTimer = setTimeout(() => r(null), left(deadline === Infinity ? 15000 : 2500))))]); // nobody waits when there is no deadline
+  const fromApple = await Promise.race([appleJob, ...(deadline === Infinity ? [] : [appleWaits]), new Promise((r) => (appleTimer = setTimeout(() => r(null), left(deadline === Infinity ? 15000 : 2500))))]); // nobody waits when there is no deadline
   clearTimeout(appleTimer);
   if (!fromApple) partial = true; // it finishes in the background
   const appleTrailers = (fromApple || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Apple TV', texted: t.text === 'no' || t.text === 'burned', burned: t.text === 'burned', uhd: Boolean(t.uhd) && canShow4k, lang: t.lang, seconds: t.seconds, thumbnail: t.thumbnail, ...describe(t.name, data) }));
@@ -262,17 +279,11 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
   // when YouTube cannot be reached, and when nothing else here can have Norwegian text. Without captions
   // they are never put next to a Norwegian, Danish or Swedish trailer: AIOStreams and Nuvio list the
   // addon's own links before YouTube ids, so the one without text would play instead.
-  const captioned = captions() && config.auto && data.originalLanguage === 'en';
   const plexFirst = captioned || down();
   const nordicFound = () => !captioned && !plexAnyway && (no.length > 0 || neighbours.length > 0);
   const shortOnes = new Map(await earlyAnswers);
   const plexWanted = () => plex && config.sub && config.maxSub > 0 && !norwegianFilm && !nordicFound() && (plexFirst || ![...appleTrailers, ...pool].some((t) => shortOnes.get(t.videoId) !== true && !noSubs(t.videoId, config.auto)?.none));
-  const plexJob = plexWanted()
-    ? plex({ imdb: parseStremioId(id)?.imdb || data.imdbId, tmdbType: target.tmdbType }, { max: config.maxSub, days: LIST_DAYS[titleStage(data)] }).catch((err) => {
-        log.debug(`no Plex trailers for ${id}: ${err.message}`);
-        return [];
-      })
-    : null;
+  const plexJob = plexSoon || (plexWanted() ? askPlex() : null);
 
   // Every trailer is blocked here: look for another upload of it. This is rare, so it is done even
   // when the search for Norwegian dubs is off.
@@ -297,11 +308,14 @@ export async function findTrailers(type, id, config, { tmdbKey, fetchImpl, searc
     if (!fromPlex) partial = true;
     plexTrailers = (fromPlex || []).map((t) => ({ videoId: t.videoId, mode: 'sub', source: 'Plex', lang: 'en', seconds: t.seconds, thumbnail: t.thumbnail, ...describe(t.name, data, t) }));
   }
-  if (down()) partial = true; // YouTube may be back soon, and with it the trailers with text
+  if (down()) {
+    partial = true; // YouTube may be back soon, and with it the trailers with text
+    // Until then a trailer from there would only play one of the others.
+    if (appleTrailers.length || plexTrailers.length) pool = [];
+  }
 
   pool = withoutRepeats([...appleTrailers, ...plexTrailers, ...pool], { trusted: (t) => isDirect(t.videoId) || !down() })
-    // While YouTube is down, what can be played goes first.
-    .sort((a, b) => (down() ? Number(isDirect(b.videoId)) - Number(isDirect(a.videoId)) : 0) || bySeason(a, b));
+    .sort(bySeason);
   // The quick sources come first, but one of the places in the list goes to a 4K trailer when there is one.
   const surely = (t) => t.texted || ready(t.videoId, config.auto);
   const playable4k = pool.filter((t) => t.uhd && !t.recap && shortOnes.get(t.videoId) !== true && !noSubs(t.videoId, config.auto)?.none && (isDirect(t.videoId) || !down()));

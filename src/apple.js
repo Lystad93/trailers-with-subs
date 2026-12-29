@@ -36,7 +36,7 @@ const infos = new Memo({ max: 100 });
 // lists do not wait for it.
 
 const PAUSE_MS = 10 * 60 * 1000;
-const limiter = createLimiter({ concurrency: 3, perSecond: 4 });
+const limiter = createLimiter({ concurrency: 4, perSecond: 4, burst: 8 }); // a series with six seasons takes eight requests
 // The sound of a trailer is about 25 small files, which a player fetches too. All trailers share this.
 const soundLimiter = createLimiter({ concurrency: 4, perSecond: 50 });
 // iTunes allows about 20 searches a minute. It has a pause of its own: when it refuses, Apple TV is still asked.
@@ -147,33 +147,52 @@ export async function findAppleId({ imdb, tmdbType }, fetchImpl = fetch) {
 // Films Wikidata has no Apple TV id for, which is most new ones: Apple's public iTunes search knows them by
 // name, and its link leads to the Apple TV page. Names are shared, so the year and the director or an actor must fit.
 
-const MAX_WAITING = 6; // while a whole catalog is looked up, the rest get this source the next time they are asked about
-let waiting = 0;
+// iTunes takes one film every few seconds, and an app asks about a whole row at a time. The film asked about last goes
+// first, since that is the one being looked at. The others follow in the background, for the next time they are asked about.
+const MAX_WAITING = 60;
+const inLine = []; // the newest last
+let searching = false;
+let lastSearch = 0;
+
+async function nextInLine() {
+  if (searching) return;
+  searching = true;
+  while (inLine.length) {
+    await inLine.pop().start();
+    lastSearch = Date.now();
+  }
+  searching = false;
+}
+
+/** The film's page, when its turn has come. onWait is called when that will take a while. */
+function pageFromStore(title, fetchImpl, onWait) {
+  if (searching || Date.now() - lastSearch < 3000) onWait?.();
+  return new Promise((resolve, reject) => {
+    inLine.push({ start: () => searchStore(title, fetchImpl).then(resolve, reject), reject });
+    if (inLine.length > MAX_WAITING) inLine.shift().reject(new Error('iTunes: too many films are waiting'));
+    nextInLine();
+  });
+}
+
 const plainName = (s) => String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-async function pageFromStore({ title, originalTitle, year, directors = [], cast = [] }, fetchImpl) {
-  if (waiting >= MAX_WAITING) throw new Error('iTunes: too many films are waiting');
-  waiting++;
-  try {
-    const names = [title, originalTitle].map(plainName).filter(Boolean);
-    for (const store of new Set(['us', country()])) {
-      const query = new URLSearchParams({ term: title, country: store, limit: '200' }); // asked for films only, it finds nothing (December 2026)
-      const answer = await request(`https://itunes.apple.com/search?${query}`, fetchImpl, MEDIA_HOSTS, { by: storeLimiter, state: storeState, name: 'iTunes' });
-      const hits = (JSON.parse(answer || '{}').results || []).filter(
-        (r) => r.kind === 'feature-movie' && r.trackViewUrl && names.includes(plainName(String(r.trackName).replace(/\(\d{4}\)\s*$/, ''))) && Math.abs(Number(String(r.releaseDate).slice(0, 4)) - Number(year)) <= 1
-      );
-      for (const hit of hits.slice(0, 2)) {
-        const html = await request(hit.trackViewUrl, fetchImpl, MEDIA_HOSTS);
-        const maker = plainName(hit.artistName);
-        const text = plainName(html);
-        const same = directors.some((d) => maker.includes(plainName(d))) || cast.slice(0, 5).some((c) => text.includes(plainName(c.name)));
-        if (same && trailersOnPage(html).length) return html;
-      }
+async function searchStore({ title, originalTitle, year, directors = [], cast = [] }, fetchImpl) {
+  const names = [title, originalTitle].map(plainName).filter(Boolean);
+  for (const store of new Set(['us', country()])) {
+    const query = new URLSearchParams({ term: title, country: store, limit: '200' }); // asked for films only, it finds nothing (December 2026)
+    const answer = await request(`https://itunes.apple.com/search?${query}`, fetchImpl, MEDIA_HOSTS, { by: storeLimiter, state: storeState, name: 'iTunes' });
+    const hits = (JSON.parse(answer || '{}').results || []).filter(
+      (r) => r.kind === 'feature-movie' && r.trackViewUrl && names.includes(plainName(String(r.trackName).replace(/\(\d{4}\)\s*$/, ''))) && Math.abs(Number(String(r.releaseDate).slice(0, 4)) - Number(year)) <= 1
+    );
+    for (const hit of hits.slice(0, 2)) {
+      const html = await request(hit.trackViewUrl, fetchImpl, MEDIA_HOSTS);
+      const maker = plainName(hit.artistName);
+      const text = plainName(html);
+      const same = directors.some((d) => maker.includes(plainName(d))) || cast.slice(0, 5).some((c) => text.includes(plainName(c.name)));
+      if (same && trailersOnPage(html).length) return html;
     }
-    return null;
-  } finally {
-    waiting--;
   }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -303,17 +322,41 @@ const lengthOfPlaylist = (lines) => lines.reduce((sum, l) => sum + (l.startsWith
 // trailer's own data says so, but it is then another program than on the US and the Swedish page. The US alone
 // will not do: Interstellar's trailer is the same all over Europe, without text. Frames of 19 films agreed
 // (2026-12-29). `abroad` gives another country's trailers of the title.
+// The Aviator showed that another program is not enough: Norway, Sweden and Finland each have their own, all with
+// Finnish text. The Norwegian and Swedish files then have the same bitrates, which they have not when the text differs.
+const sameFiles = (a, b) => {
+  const rates = (m) => m.videos.map((v) => `${v.size}:${v.rate}:${v.peak}`).sort().join();
+  return a.videos.length > 0 && rates(a) === rates(b);
+};
+
+/** Is it the Swedish trailer under another number? The one nearest in length is compared. */
+async function alsoSwedish(t, master, swedish, fetchImpl) {
+  const apart = (o) => Math.abs((o.duration || 0) - (t.duration || 0));
+  const theirs = [...swedish].sort((a, b) => apart(a) - apart(b))[0];
+  if (!theirs) return false;
+  try {
+    return sameFiles(master, parseMaster(await playlist(theirs.url, fetchImpl, { hosts: MASTER_HOSTS, mayRefuse: true }), theirs.url));
+  } catch (err) {
+    if (/^Apple TV: /.test(err.message)) throw err;
+    return false;
+  }
+}
+
 async function usableTrailers(html, { max, translate, captions, abroad, fetchImpl }) {
   const out = [];
   const thumbnail = pictureOf(html);
   const listed = trailersOnPage(html).map((t) => ({ ...t, home: true }));
   // The recap goes last: the one we know of (Slow Horses, 2026-12-29) is refused while the trailers beside it are not.
   const queue = [...listed.filter((t) => !t.recap).slice(0, max + 1), ...listed.filter((t) => t.recap).slice(0, 1)];
+  const ask = (t) => playlist(t.url, fetchImpl, { hosts: MASTER_HOSTS, mayRefuse: t.recap });
+  // Asked for together, as someone may be waiting for the list. The one beyond `max` only if it is needed.
+  const asked = new Map(queue.filter((t, i) => i < max || t.recap).map((t) => [t, ask(t)]));
+  for (const job of asked.values()) job.catch(() => {}); // seen below
   for (const t of queue) {
     if (out.length >= max) break;
     let master;
     try {
-      master = parseMaster(await playlist(t.url, fetchImpl, { hosts: MASTER_HOSTS, mayRefuse: t.recap }), t.url);
+      master = parseMaster(await (asked.get(t) || ask(t)), t.url);
     } catch (err) {
       if (/^Apple TV: /.test(err.message)) throw err; // not answered, as opposed to not usable
       log.debug(`${t.videoId}: ${err.message}`);
@@ -324,9 +367,13 @@ async function usableTrailers(html, { max, translate, captions, abroad, fetchImp
     const lang = base(streams?.audio?.lang) || null;
     const others = streams && !text && t.home && abroad ? await abroad('us') : [];
     const among = (list) => list.some((o) => o.programId === t.programId || o.videoId === t.videoId);
-    const burned = Boolean(t.programId) && others.length > 0 && !among(others) && !among(await abroad('se'));
-    // The version without the text may be in 4K where this one is not.
-    if (burned) queue.push(...others.filter((o) => !queue.some((q) => q.videoId === o.videoId)).slice(0, 1));
+    const ours = Boolean(t.programId) && others.length > 0 && !among(others); // not the one the US has
+    const swedish = ours ? await abroad('se') : [];
+    const burned = ours && !among(swedish) && !(await alsoSwedish(t, master, swedish, fetchImpl));
+    // The US has the one without text, which may also be in 4K where this one is not.
+    if (ours) queue.push(...others.filter((o) => !queue.some((q) => q.videoId === o.videoId)).slice(0, 1));
+    // Shared with other countries: it may have Finnish text, or none. The US one is sure to have none.
+    if (ours && !burned) continue;
     if (!streams || !(burned || text === 'no' || (text === 'en' && translate) || (!text && captions && lang === 'en'))) continue;
     if (burned) infos.store.delete(t.videoId);
     clips.set(t.videoId, { url: t.url, title: t.title, burned }, 30 * DAY);
@@ -344,13 +391,13 @@ async function usableTrailers(html, { max, translate, captions, abroad, fetchImp
  * text: 'no' = Apple has Norwegian subtitles; 'burned' = Norwegian text is in the picture already; 'en' = only English ones, listed when `translate` is set;
  * null = none, listed when `captions` is set and the trailer is in English. uhd: there is a 4K picture we can use.
  */
-export async function findAppleTrailers(title, { max = 2, translate = false, captions = false, days = 1, fetchImpl = fetch } = {}) {
+export async function findAppleTrailers(title, { max = 2, translate = false, captions = false, days = 1, onWait, fetchImpl = fetch } = {}) {
   const target = await findAppleId(title, fetchImpl);
   const byName = !target && title.tmdbType === 'movie' && title.title && title.year && (translate || captions);
   if (!target && !byName) return [];
-  const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:4`;
+  const key = `${env.viewerCountry}:${target ? target.id : `${title.title} (${title.year}) ${title.imdb || ''}`}:${max}:${translate ? 'en' : 'no'}:${captions ? 'speech' : 'text'}:5`;
   const found = await lists.wrap(key, (v) => (v.length ? days : Math.max(3, days)) * DAY, async () => {
-    let html = target ? await page(`${country()}/${target.kind}/${target.id}`, fetchImpl) : await pageFromStore(title, fetchImpl);
+    let html = target ? await page(`${country()}/${target.kind}/${target.id}`, fetchImpl) : await pageFromStore(title, fetchImpl, onWait);
     if (!html) return [];
     let abroad = null;
     if (country() === 'no') {
@@ -370,8 +417,12 @@ export async function findAppleTrailers(title, { max = 2, translate = false, cap
 // Playing one
 
 async function clipFromPage(videoId, fetchImpl) {
-  const html = await page(`${country()}/clip/${clipIdOf(videoId)}`, fetchImpl, { now: true });
-  const clip = [...playables(pageData(html))].find((p) => p.videoId === videoId);
+  let clip;
+  for (const store of new Set([country(), 'us'])) { // some of the listed ones are the US version
+    const html = await page(`${store}/clip/${clipIdOf(videoId)}`, fetchImpl, { now: true });
+    clip = [...playables(pageData(html))].find((p) => p.videoId === videoId);
+    if (clip) break;
+  }
   if (!clip) throw new Error('Apple TV no longer has this trailer');
   const burned = Boolean(clips.get(videoId)?.burned);
   clips.set(videoId, { url: clip.url, title: clip.title, burned }, 30 * DAY);
@@ -462,6 +513,8 @@ export async function appleClock(info, { fetchImpl = fetch } = {}) {
 }
 
 export function resetAppleForTests() {
+  inLine.length = 0;
+  lastSearch = 0;
   for (const memo of [lists, clips, infos]) memo.store.clear();
   idList = null;
   [tvState, storeState, retryAt] = [calm(), calm(), 0];
