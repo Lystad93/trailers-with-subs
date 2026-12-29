@@ -123,6 +123,9 @@ async function loadList(fetchImpl) {
   return idList;
 }
 
+/** Has the list ready before the first title is asked about: the first time it takes Wikidata about 20 seconds. */
+export const prepareApple = () => loadList(fetch).then(() => {}, () => {}); // a failure is logged there
+
 /** { kind: 'movie' | 'show', id } for a title, or null when Wikidata has no Apple TV id for it. */
 export async function findAppleId({ imdb, tmdbType }, fetchImpl = fetch) {
   if (!imdb) return null;
@@ -314,7 +317,7 @@ export async function pickApple(info, { maxHeight, codec, fetchImpl = fetch }) {
     '',
   ].join('\n');
   const [vcodec, acodec] = [/\b(avc|hvc|hev)/, /\bmp4a/].map((re) => video.codecs.split(',').find((c) => re.test(c)));
-  // No size is given: Apple states bitrates, and those are only near enough to guess 
+  // No size is given: Apple states bitrates, and those are only near enough to guess from.
   return { duration, master, muxed: { format_id: `apple-${video.size}`, height: video.height, vcodec, acodec, language: audio?.lang } };
 }
 

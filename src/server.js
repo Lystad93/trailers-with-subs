@@ -11,7 +11,7 @@ import { noSubs } from './nosubs.js';
 import { isBlocked, isBlockedForViewer } from './blocked.js';
 import { Memo, DiskMemo, loadMemos, saveMemos } from './memo.js';
 import { YT_ID } from './youtube.js';
-import { isApple } from './apple.js';
+import { isApple, prepareApple } from './apple.js';
 import { routeStatus, checkRoutes } from './ytdlp.js';
 import { startPrefetch, prefetchStatus } from './prefetch.js';
 import { startChannelIndex, indexStatus } from './channels.js';
@@ -266,6 +266,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   await startChannelIndex();
   markUnsubtitled().catch((err) => log.warn(`looking for trailers without subtitles: ${err.message}`));
   startPrefetch();
+  if (env.appleTrailers) prepareApple();
   createServer().listen(env.port, () => {
     log.info(`Norske trailere v${pkg.version} listening on :${env.port}`);
     log.info(`Configure at ${env.baseUrl || `http://localhost:${env.port}`}/configure`);
