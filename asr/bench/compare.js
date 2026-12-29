@@ -39,7 +39,7 @@ async function* titles(config) {
 async function collect() {
   const { settingsFrom } = await import('../../src/prefetch.js');
   const { findTrailers } = await import('../../src/trailers.js');
-  const { getInfo, pickFormats } = await import('../../src/youtube.js');
+  const { getInfo, pickFormats, YT_ID } = await import('../../src/youtube.js');
   const { runYtdlp, BOT_CHECK } = await import('../../src/ytdlp.js');
   const config = settingsFrom(env.prefetchManifest) || settingsFrom('');
   if (!config.tmdb && !env.tmdbKey) throw new Error('no TMDB key in the container’s settings, so no trailers can be looked up');
@@ -50,7 +50,7 @@ async function collect() {
   for await (const t of titles(config)) {
     if (have.size >= WANTED || lookups >= MAX_LOOKUPS) break;
     const trailers = await findTrailers(t.type, t.id, { ...config, search: 'off' }, { tmdbKey: env.tmdbKey }).catch(() => []);
-    const id = trailers.find((x) => x.mode === 'sub')?.videoId;
+    const id = trailers.find((x) => x.mode === 'sub' && YT_ID.test(x.videoId))?.videoId;
     if (!id || seen.has(id)) continue;
     seen.add(id);
     if (lookups++) await sleep(GAP_MS);

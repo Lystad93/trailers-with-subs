@@ -32,3 +32,19 @@ jobs:
           echo '{"id":"jfk","title":"Music, then Kennedy","duration":23}' > sample/jfk.json
       - run: docker run --rm --cpus 2 -v "$PWD/sample:/data/captions-bench" captions-bench
       - run: cat sample/texts.md
+      - name: Whisper timing settings
+        run: |
+          cat > sample/try.sh <<'X'
+          cd /tmp; M=/opt/asr/models; ffmpeg -v error -i /w/jfk.audio -ac 1 -ar 16000 -y a.wav
+          go() { n=$1; shift; /usr/bin/time -f "$n %es %MkB" whisper-cli -m $M/ggml-small.en.bin -l en -t 2 -mc 0 -sns -np -f a.wav "$@" | tr '\n' ' '; echo; }
+          PATH=/opt/asr/bin:$PATH
+          V="--vad -vm $M/ggml-silero-v6.2.0.bin"
+          go words $V -ml 1 -sow
+          go lines $V
+          go words-dtw $V -ml 1 -sow -nfa -dtw small.en
+          go words-pad $V -vp 200 -vsd 500 -ml 1 -sow
+          go words-novad -ml 1 -sow
+          whisper-cli -m $M/ggml-small.en.bin -l en -t 2 -mc 0 -np -nt -f a.wav $V -nfa -dtw small.en -ojf -of t > /dev/null
+          node -e 'for (const s of JSON.parse(require("fs").readFileSync("t.json")).transcription) console.log(JSON.stringify(s.offsets), s.tokens.map(t=>t.text+"@"+t.offsets.from+"/"+t.t_dtw).join(" "))'
+          X
+          docker run --rm --cpus 2 -v "$PWD/sample:/w" --entrypoint sh captions-bench /w/try.sh
